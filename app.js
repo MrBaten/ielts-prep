@@ -989,7 +989,15 @@
     var sess = ui.cards.session, s = srs();
     if (sess.i >= sess.queue.length) {
       var firstTot = sess.total || sess.done, acc = firstTot ? Math.round(100 * (firstTot - sess.again) / firstTot) : 0, more = ui.cards.mode === "review" ? buildQueue(ui.cards.deck).length : 0;
-      return '<section class="card hero center"><div class="hero-num">🎉</div><h2>Session complete</h2><div class="tiles"><div class="tile"><b>' + firstTot + '</b><span>cards reviewed' + (sess.done > firstTot ? " (+" + (sess.done - firstTot) + " repeat)" : "") + '</span></div><div class="tile"><b>' + acc + '%</b><span>remembered first time</span></div><div class="tile"><b>' + sess.again + '</b><span>marked Again</span></div></div><div class="grid2">' + (more ? '<button class="btn" data-act="nextBatch">Next ' + Math.min(more, sessSize()) + ' cards</button>' : '<button class="btn" data-act="mode" data-m="cloze">Gap-fill drill</button>') + '<button class="btn ghost" data-act="go" data-tab="practice">Practice exercises</button><button class="btn ghost" data-act="cardsHome">Done</button></div>' + (more ? '<p class="note center">' + more + ' more cards are ready. Short sessions with breaks help memory.</p>' : "") + '</section>';
+      var seenIds = {};
+      var exerciseIds = (sess.queue || []).slice(0, sess.total || sess.queue.length).filter(function (id) {
+        if (seenIds[id] || !cardById(id)) return false;
+        seenIds[id] = true;
+        return true;
+      });
+      var nextButton = more ? '<button class="btn" data-act="nextBatch">Next ' + Math.min(more, sessSize()) + ' cards</button>' : "";
+      var exerciseButton = exerciseIds.length ? '<button class="btn" data-act="sessionCloze">Exercise from these ' + exerciseIds.length + ' words</button>' : "";
+      return '<section class="card hero center"><div class="hero-num">🎉</div><h2>Session complete</h2><div class="tiles"><div class="tile"><b>' + firstTot + '</b><span>cards reviewed' + (sess.done > firstTot ? " (+" + (sess.done - firstTot) + " repeat)" : "") + '</span></div><div class="tile"><b>' + acc + '%</b><span>remembered first time</span></div><div class="tile"><b>' + sess.again + '</b><span>marked Again</span></div></div><div class="grid2">' + nextButton + exerciseButton + '<button class="btn ghost" data-act="cardsHome">Done</button></div>' + (more ? '<p class="note center">' + more + ' more cards are ready. Short sessions with breaks help memory.</p>' : "") + '</section>';
     }
     var id = sess.queue[sess.i], x = cardById(id);
     if (!x) { sess.i++; return viewReview(); }
@@ -1029,13 +1037,16 @@
   function viewCloze() {
     var cz = ui.cards.cloze;
     if (cz.i >= cz.items.length) {
-      return '<section class="card hero center"><div class="hero-num">' + cz.score + '/' + cz.items.length + '</div><h2>Gap-fill done</h2>' + (cz.wrong.length ? '<p class="note">Now due for review: ' + cz.wrong.map(esc).join(", ") + '</p>' : '<p class="note">Every word recalled in context.</p>') + '<div class="grid2"><button class="btn" data-act="mode" data-m="cloze">Another round</button><button class="btn ghost" data-act="cardsHome">Done</button></div></section>';
+      return '<section class="card hero center"><div class="hero-num">' + cz.score + '/' + cz.items.length + '</div><h2>Vocabulary exercise complete</h2>' + (cz.wrong.length ? '<p class="note">Now due for review: ' + cz.wrong.map(esc).join(", ") + '</p>' : '<p class="note">Every word recalled.</p>') + '<div class="grid2"><button class="btn" data-act="clozeAgain">Practise these words again</button><button class="btn ghost" data-act="cardsHome">Done</button></div></section>';
     }
     var it = cz.items[cz.i], x = cardById(it.id);
-    var blank = it.ans.charAt(0) + it.ans.slice(1).replace(/[A-Za-z]/g, "_");
+    var meaningOnly = it.mode === "meaning";
+    var blank = cz.hint ? it.ans.charAt(0) + it.ans.slice(1).replace(/[A-Za-z]/g, "_") : it.ans.replace(/[A-Za-z]/g, "_");
     var h = '<section class="card session">' + sessHead("cardsHome", cz.i, cz.items.length, '<span class="chip">' + cz.score + ' ✓</span>');
-    h += '<div class="flash"><p class="note">Fill the gap with the right word (the first letter is given).</p><div class="clozes">' + esc(it.s.slice(0, it.index)) + '<span class="gap">' + esc(blank) + '</span>' + esc(it.s.slice(it.index + it.ans.length)) + '</div>';
-    h += '<p class="note">Meaning: ' + esc(x.def) + (cz.hint ? ' · ' + esc(x.pos) + ', ' + it.ans.length + ' letters' : "") + '</p></div>';
+    h += '<div class="flash"><p class="note">' + (meaningOnly ? "Write the vocabulary word that matches this meaning." : "Fill the gap with the right word.") + '</p><div class="clozes">' + (meaningOnly ? "Meaning: " + esc(x.def) : esc(it.s.slice(0, it.index)) + '<span class="gap">' + esc(blank) + '</span>' + esc(it.s.slice(it.index + it.ans.length))) + '</div>';
+    if (!meaningOnly) h += '<p class="note">Meaning: ' + esc(x.def) + '</p>';
+    if (cz.hint) h += '<p class="note">Hint: ' + esc(x.pos || "word") + ' · ' + it.ans.length + ' letters' + (meaningOnly ? ' · starts with "' + esc(it.ans.charAt(0)) + '"' : "") + '</p>';
+    h += '</div>';
     if (!cz.result) {
       h += '<input type="text" class="bigin" id="clozeInput" autocomplete="off" autocapitalize="off" spellcheck="false" data-in="cloze" value="' + esc(cz.input) + '" placeholder="Type the missing word" aria-label="Missing word"><div class="grid2"><button class="btn big" data-act="clozeCheck">Check</button><button class="btn ghost" data-act="clozeHint">' + (cz.hint ? "Show answer" : "Hint") + '</button></div>';
     } else {
@@ -1826,6 +1837,18 @@
     moreEx: function () { ui.cards.session.more = true; var sc = view.querySelector(".face.back"); var top = sc ? sc.scrollTop : 0; render(); var sc2 = view.querySelector(".face.back"); if (sc2) sc2.scrollTop = top; },
     exLevel: function (el) { var sc = view.querySelector(".face.back"), top = sc ? sc.scrollTop : 0; ui.noAnim = true; setSettings({ exLevel: el.getAttribute("data-v") }); render(); ui.noAnim = false; var sc2 = view.querySelector(".face.back"); if (sc2) sc2.scrollTop = top; },
     nextBatch: function () { var q = buildQueue(ui.cards.deck); if (!q.length) { ui.cards.mode = "home"; render(); return; } startSession(q); },
+    sessionCloze: function () {
+      var sess = ui.cards.session, seen = {}, cards = (sess.queue || []).slice(0, sess.total || sess.queue.length).filter(function (id) {
+        if (seen[id]) return false;
+        seen[id] = true;
+        return true;
+      }).map(cardById).filter(Boolean);
+      startCloze(cards, cards.length);
+    },
+    clozeAgain: function () {
+      var cz = ui.cards.cloze;
+      startCloze((cz.poolIds || []).map(cardById).filter(Boolean), cz.items.length);
+    },
     toggleAdd: function () { ui.cards.addOpen = !ui.cards.addOpen; render(); if (ui.cards.addOpen) { var aw = view.querySelector('[data-in="add_w"]'); if (aw) aw.focus(); } },
     showMoreCards: function () { ui.cards.showN = (ui.cards.showN || 40) + 50; render(); },
     clearFilters: function () { ui.cards.b = { deck: "all", level: "all", status: "all", pos: "all", sort: "topic" }; ui.cards.search = ""; render(); },
@@ -2403,18 +2426,25 @@
     tSet("match", 0, "up"); tStart("match");
     render(); window.scrollTo(0, 0);
   }
-  function startCloze(pool) {
-    pool = shuffle(pool && pool.length ? pool : defaultPool(10));
+  function startCloze(pool, maxItems) {
+    pool = shuffle(Array.isArray(pool) ? pool.slice() : defaultPool(10));
+    if (!pool.length) { toast("No studied words are available for this exercise."); return; }
+    var itemLimit = Math.min(pool.length, maxItems > 0 ? Math.floor(maxItems) : 10);
     var items = [];
-    for (var i = 0; i < pool.length && items.length < 10; i++) {
+    for (var i = 0; i < pool.length && items.length < itemLimit; i++) {
       var c = pool[i], sents = shuffle(sentsFor(c).map(function (x) { return x.s; }));
+      var found = false;
       for (var j = 0; j < sents.length; j++) {
         var f = findInSentence(sents[j], c.w);
-        if (f) { items.push({ id: c.id, s: sents[j], index: f.index, ans: f.text }); break; }
+        if (f) {
+          items.push({ id: c.id, s: sents[j], index: f.index, ans: f.text });
+          found = true;
+          break;
+        }
       }
+      if (!found) items.push({ id: c.id, ans: c.w, mode: "meaning" });
     }
-    if (!items.length) { toast("No sentences found for these words."); return; }
-    ui.cards.mode = "cloze"; ui.cards.cloze = { items: items, i: 0, input: "", result: null, score: 0, wrong: [], hint: false };
+    ui.cards.mode = "cloze"; ui.cards.cloze = { items: items, poolIds: items.map(function (item) { return item.id; }), i: 0, input: "", result: null, score: 0, wrong: [], hint: false };
     render(); window.scrollTo(0, 0);
     var inp = $("clozeInput"); if (inp) inp.focus();
   }
