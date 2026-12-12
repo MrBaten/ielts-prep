@@ -189,11 +189,11 @@
   }
 
   // ================= flashcards (spaced repetition) =================
-  function srs() { var s = get("srs") || {}; return { cards: Object.assign({}, s.cards || {}), log: Object.assign({}, s.log || {}), newLog: Object.assign({}, s.newLog || {}) }; }
+  function srs() { var s = get("srs") || {}; return { cards: Object.assign({}, s.cards || {}), log: Object.assign({}, s.log || {}), newLog: Object.assign({}, s.newLog || {}), drillLog: Object.assign({}, s.drillLog || {}) }; }
   function saveSrs(s) {
     var cut = addDays(today(), -90);
-    [s.log, s.newLog].forEach(function (m) { Object.keys(m).forEach(function (k) { if (k < cut) delete m[k]; }); });
-    put("srs", { cards: s.cards, log: s.log, newLog: s.newLog, updated: new Date().toISOString() });
+    [s.log, s.newLog, s.drillLog].forEach(function (m) { Object.keys(m).forEach(function (k) { if (k < cut) delete m[k]; }); });
+    put("srs", { cards: s.cards, log: s.log, newLog: s.newLog, drillLog: s.drillLog, updated: new Date().toISOString() });
   }
   // ---- card data (built-in cards are built once; your own cards are read fresh) ----
   var EX = window.IELTS_EX || {}, PRE = null, PRE_IDX = null;
@@ -281,6 +281,23 @@
         (!q || c.w.toLowerCase().indexOf(q) !== -1 || c.def.toLowerCase().indexOf(q) !== -1 || (c.bn || "").indexOf(q) !== -1);
     });
   }
+  function interleaveTopics(cards) {
+    var groups = {}, positions = {}, keys = [];
+    cards.forEach(function (card) {
+      if (!groups[card.topic]) { groups[card.topic] = []; positions[card.topic] = 0; keys.push(card.topic); }
+      groups[card.topic].push(card);
+    });
+    keys.sort(function (a, b) { return deckName(a).localeCompare(deckName(b)); });
+    var ordered = [], hasMore = true;
+    while (hasMore) {
+      hasMore = false;
+      keys.forEach(function (key) {
+        var index = positions[key];
+        if (index < groups[key].length) { ordered.push(groups[key][index]); positions[key] = index + 1; hasMore = true; }
+      });
+    }
+    return ordered;
+  }
 
   // ---- scheduling: Anki-style learning steps (1, 5, 10 min) before a card graduates ----
   function schedule(prev, q) {
@@ -301,7 +318,7 @@
       var ivl;
       if (q === 1) { ivl = Math.max(st.ivl + 1, Math.round(st.ivl * 1.2)); st.ease = Math.max(1.3, st.ease - 0.15); }
       else if (q === 2) { ivl = Math.max(st.ivl + 1, Math.round(st.ivl * st.ease)); }
-      else { ivl = Math.max(st.ivl + 2, Math.round(st.ivl * st.ease * 1.3)); st.ease = st.ease + 0.15; }
+      else { ivl = Math.max(st.ivl + 2, Math.round(st.ivl * st.ease * 1.3)); st.ease = Math.min(3, st.ease + 0.15); }
       st.ivl = Math.min(ivl, 365); st.reps = (st.reps || 0) + 1; st.due = startOfToday() + st.ivl * 864e5;
     }
     st.streak = q >= 2 ? (st.streak || 0) + 1 : 0;
@@ -325,7 +342,7 @@
     var s = srs(), now = Date.now(), cards = deckCards(deck);
     var due = cards.filter(function (c) { var st = s.cards[c.id]; return st && st.due <= now; })
       .sort(function (a, b) { return s.cards[a.id].due - s.cards[b.id].due; });
-    var fresh = cards.filter(function (c) { return !s.cards[c.id]; }).slice(0, newLeft());
+    var fresh = interleaveTopics(cards.filter(function (c) { return !s.cards[c.id]; })).slice(0, newLeft());
     return due.concat(fresh).map(function (c) { return c.id; });
   }
 
@@ -698,7 +715,7 @@
     sel: today(),
     busy: null,
     confirm: null,
-    cards: { mode: "home", deck: "all", level: "all", search: "", session: null, spell: null, quiz: null, cloze: null, b: { deck: "all", level: "all", status: "all", pos: "all" }, add: { w: "", pos: "", def: "", ex: "", ex2: "", ex3: "", bn: "", topic: "mine", lvl: "B2" }, showAll: false },
+    cards: { mode: "home", deck: "all", level: "all", search: "", session: null, spell: null, quiz: null, cloze: null, b: { deck: "all", level: "all", status: "all", pos: "all", sort: "topic" }, add: { w: "", pos: "", def: "", ex: "", ex2: "", ex3: "", bn: "", topic: "mine", lvl: "B2" }, showAll: false },
     write: { task: 2, pi: Math.floor(Math.random() * D.TASK2.length), p1: 0, custom: null, text: "", result: null, view: null, plan: false, savedId: null },
     speak: { part: 2, idx: Math.floor(Math.random() * D.PART2.length), p1: Math.floor(Math.random() * D.PART1.length), phase: "idle", notes: "", text: "", partial: "", result: null, view: null, secs: 0, savedId: null },
     practice: { kind: "reading", rtype: "tfng", ltype: "lform", lsec: "Section 1: an everyday conversation", topic: "", data: null, answers: {}, checked: false, exam: true, plays: 0, playing: false, script: false },
@@ -749,7 +766,7 @@
     var due = dueCount(), b = $("dueBadge");
     b.hidden = !due; b.textContent = due > 99 ? "99+" : due;
     var fn = { today: viewToday, cards: viewCards, write: viewWrite, speak: viewSpeak, practice: viewPractice, progress: viewProgress }[ui.tab];
-    view.innerHTML = fn();
+    view.innerHTML = ui.tab === "today" ? viewToday(due) : fn();
     paintTimers();
     fixAudioDur();
   }
@@ -774,9 +791,10 @@
 
   // ---------------- TODAY ----------------
   var GO = { vocab: "cards", vocabRead: "cards", test: "practice", speak: "speak", essay: "write", weak: "progress", mock: "progress" };
-  function viewToday() {
+  function viewToday(dueForRender) {
     var t = today(), k = ui.sel, r = dayRec(k), list = tasksFor(k, r.type), s = scoreOf(k);
-    var due = dueCount(), weak = weakest(), st = settings();
+    var due = dueForRender == null ? dueCount() : dueForRender, newCount = newLeft();
+    var weak = weakest(), st = settings();
     var sr = srs(), reviews7 = 0;
     for (var i = 0; i < 7; i++) reviews7 += sr.log[addDays(t, -i)] || 0;
     var wk = addDays(t, -6);
@@ -788,11 +806,11 @@
     var essayAvg = graded.length ? (graded.reduce(function (a, e) { return a + Number(e.result.overall); }, 0) / graded.length) : null;
 
     var h = backupDue() ? '<section class="card notice"><b>Back up your progress</b><p class="note">It has been over 2 weeks. A backup file keeps your words safe if the phone is reset.</p><div class="row"><button class="btn small" data-act="downloadBackup">Save backup file</button><button class="btn ghost small" data-act="snoozeBackup">Later</button></div></section>' : "";
-    var ready = Math.min(due + newLeft(), sessSize());
+    var ready = Math.min(due + newCount, sessSize());
     h += '<section class="card"><div class="row between"><h2>Focus today</h2><span class="note">' + esc(pretty(t)) + '</span></div>';
     h += ready ? '<button class="btn big wide" data-act="todayReview">Next: review ' + ready + ' cards · ~' + estMin(ready) + ' min</button>' : '<button class="btn big wide" data-act="go" data-tab="' + (weak ? weak.tab : "practice") + '">Next: ' + (weak ? "practise " + esc(weak.name) : "a Reading or Listening exercise") + '</button>';
     h += '<div class="tiles">';
-    h += '<button class="tile' + (due > 30 ? " alert" : "") + '" data-act="go" data-tab="cards"><b>' + due + '</b><span>flashcards due' + (newLeft() ? " · " + newLeft() + " new" : "") + ' · ~' + estMin(Math.min(due + newLeft(), sessSize())) + ' min a session' + (ui.cards.level !== "all" ? " · " + { basic: "Basic", inter: "Intermediate", adv: "Advanced" }[ui.cards.level] : "") + '</span></button>';
+    h += '<button class="tile' + (due > 30 ? " alert" : "") + '" data-act="go" data-tab="cards"><b>' + due + '</b><span>flashcards due' + (newCount ? " · " + newCount + " new" : "") + ' · ~' + estMin(Math.min(due + newCount, sessSize())) + ' min a session' + (ui.cards.level !== "all" ? " · " + { basic: "Basic", inter: "Intermediate", adv: "Advanced" }[ui.cards.level] : "") + '</span></button>';
     if (weak) {
       var gap = st.target - weak.band;
       h += '<button class="tile' + (gap > 0 ? " alert" : "") + '" data-act="go" data-tab="' + weak.tab + '"><b>' + esc(weak.name) + '</b><span>weakest skill · ' + band(weak.band) + (gap > 0 ? ", " + gap.toFixed(1) + " below target" : "") + '</span></button>';
@@ -813,7 +831,7 @@
     h += '<span class="floor ' + (s.floor ? "met" : "not") + '">' + (s.full ? "All done. Good work." : (s.floor ? "30-minute floor met" : "30-minute floor not met yet")) + '</span><ul class="tasks">';
     list.forEach(function (it) {
       var on = r.done.indexOf(it.id) !== -1;
-      h += '<li><label class="task' + (on ? " done" : "") + '" for="cb-' + it.id + '"><input type="checkbox" id="cb-' + it.id + '" data-ch="tick" data-id="' + it.id + '"' + (on ? " checked" : "") + '><span class="t">' + esc(it.t) + '</span><span class="m">' + fmtMin(it.m) + '</span></label>' + (GO[it.id] ? '<button class="iconbtn sm go" data-act="go" data-tab="' + (it.id === "weak" ? (weakest() ? weakest().tab : "progress") : GO[it.id]) + '" aria-label="Open ' + esc(it.t) + '">›</button>' : "") + '</li>';
+      h += '<li><label class="task' + (on ? " done" : "") + '" for="cb-' + it.id + '"><input type="checkbox" id="cb-' + it.id + '" data-ch="tick" data-id="' + it.id + '"' + (on ? " checked" : "") + '><span class="t">' + esc(it.t) + '</span><span class="m">' + fmtMin(it.m) + '</span></label>' + (GO[it.id] ? '<button class="iconbtn sm go" data-act="go" data-tab="' + (it.id === "weak" ? (weak ? weak.tab : "progress") : GO[it.id]) + '" aria-label="Open ' + esc(it.t) + '">›</button>' : "") + '</li>';
     });
     h += '</ul><p class="note">Some items tick themselves: finishing your review cards (or 20 reviews), a marked essay, a saved speaking session, a finished drill or a logged mock test.</p></section>';
 
@@ -836,9 +854,10 @@
   var autoPlay = false;
   try { autoPlay = localStorage.getItem("ielts-autoplay") === "1"; } catch (e) {}
   function deckName(k) { return k === "all" ? "All decks" : (D.TOPICS[k] || k); }
+  function topicKeys() { return Object.keys(D.TOPICS).sort(function (a, b) { return deckName(a).localeCompare(deckName(b)); }); }
   function sessHead(closeAct, i, n, extra) {
     var pct = n ? Math.round(i / n * 100) : 0;
-    return '<div class="sesshead"><button class="iconbtn" data-act="' + closeAct + '" aria-label="Close">✕</button><div class="bar grow" aria-hidden="true"><i style="width:' + pct + '%"></i></div><span class="note num">' + Math.min(i + 1, n) + '/' + n + '</span>' + (extra || "") + '</div>';
+    return '<div class="sesshead"><button class="iconbtn" data-act="' + closeAct + '" aria-label="Close">✕</button><div class="bar grow" role="progressbar" aria-label="Flashcard session progress" aria-valuemin="0" aria-valuemax="' + n + '" aria-valuenow="' + Math.min(i, n) + '"><i style="width:' + pct + '%"></i></div><span class="note num">' + Math.min(i + 1, n) + '/' + n + '</span>' + (extra || "") + '</div>';
   }
   function chipRow(act, items, current, counts) {
     var h = '<div class="deckbar" role="group">';
@@ -869,7 +888,7 @@
     var dc = { all: 0 };
     filterCards({ level: c.level }).forEach(function (x) { dc.all++; dc[x.topic] = (dc[x.topic] || 0) + 1; });
     var h = '<section class="card filters"><div class="lvlseg" role="group" aria-label="Level">' + LEVELS.map(function (l) { return '<button data-act="setLevel" data-v="' + l[0] + '" aria-pressed="' + (c.level === l[0]) + '"><b>' + { all: "All", basic: "Basic", inter: "Inter\u00admediate", adv: "Advanced" }[l[0]] + '</b><span>' + { all: "", basic: "A2–B1 · ", inter: "B2 · ", adv: "C1–C2 · " }[l[0]] + lc[l[0]] + '</span></button>'; }).join("") + '</div>';
-    h += '<label class="field">Deck<select data-ch="deck2">' + [["all", "All decks"]].concat(Object.keys(D.TOPICS).map(function (k) { return [k, D.TOPICS[k]]; })).filter(function (d) { return d[0] === "all" || d[0] === "mine" || dc[d[0]] || c.deck === d[0]; }).map(function (d) { var n0 = dc[d[0]] || 0, tiny = d[0] !== "all" && d[0] !== "mine" && n0 < 6 && c.deck !== d[0]; return '<option value="' + d[0] + '"' + (c.deck === d[0] ? " selected" : "") + (tiny ? " disabled" : "") + '>' + esc(d[1]) + ' (' + n0 + (tiny ? " · too few at this level" : "") + ')</option>'; }).join("") + '</select></label></section>';
+    h += '<label class="field">Deck<select data-ch="deck2">' + [["all", "All decks"]].concat(topicKeys().map(function (k) { return [k, D.TOPICS[k]]; })).filter(function (d) { return d[0] === "all" || d[0] === "mine" || dc[d[0]] || c.deck === d[0]; }).map(function (d) { var n0 = dc[d[0]] || 0, tiny = d[0] !== "all" && d[0] !== "mine" && n0 < 6 && c.deck !== d[0]; return '<option value="' + d[0] + '"' + (c.deck === d[0] ? " selected" : "") + (tiny ? " disabled" : "") + '>' + esc(d[1]) + ' (' + n0 + (tiny ? " · too few at this level" : "") + ')</option>'; }).join("") + '</select></label></section>';
     h += '<section class="card hero"><div class="row between"><div><div class="hero-num num">' + q + '</div><div class="note">' + (q ? "cards ready · " + counts.due + " due, " + fresh + " new" : (counts["new"] && !newLeft() ? "Today’s " + settings().newPerDay + " new words are done." : "All caught up. Try a drill below.")) + '</div></div><div class="streakbox"><b class="num">' + (s.log[today()] || 0) + '</b><span>reviewed today</span></div></div>';
     h += '<div class="stack" aria-hidden="true"><i class="m" style="width:' + (counts.mastered / total * 100) + '%"></i><i class="l" style="width:' + ((counts.learning + counts.review) / total * 100) + '%"></i></div>';
     h += '<div class="legend"><span><i class="f"></i>Mastered ' + counts.mastered + '</span><span><i class="p"></i>Learnt or learning ' + (counts.learning + counts.review) + '</span><span><i></i>Not started ' + counts["new"] + '</span></div>';
@@ -899,16 +918,27 @@
     return h;
   }
   function browseFilter() { var b = ui.cards.b; return { deck: b.deck, level: b.level, status: b.status, pos: b.pos, q: ui.cards.search }; }
+  function sortBrowseCards(cards, mode) {
+    var states = srs().cards;
+    return cards.slice().sort(function (a, b) {
+      var topic = deckName(a.topic).localeCompare(deckName(b.topic));
+      if (mode === "new") return Number(!!states[a.id]) - Number(!!states[b.id]) || topic || a.w.localeCompare(b.w);
+      if (mode === "due") return ((states[a.id] && states[a.id].due) || Infinity) - ((states[b.id] && states[b.id].due) || Infinity) || topic || a.w.localeCompare(b.w);
+      if (mode === "word") return a.w.localeCompare(b.w) || topic;
+      return topic || a.w.localeCompare(b.w);
+    });
+  }
   function viewBrowse() {
     var c = ui.cards, b = c.b, s = srs(), a = c.add;
-    var shown = filterCards(browseFilter());
+    var shown = sortBrowseCards(filterCards(browseFilter()), b.sort || "topic");
     var h = '<section class="card"><div class="row between"><button class="textbtn" data-act="cardsHome">← Flashcards</button><span class="note">' + allCards().length + ' words in total</span></div><h2>Find words</h2><button class="btn ghost" data-act="toggleAdd">' + (c.addOpen ? "Close the add-word form" : "+ Add your own word") + '</button>';
     h += '<input type="text" placeholder="Search English, meaning or বাংলা" data-in="cardSearch" value="' + esc(c.search) + '" aria-label="Search words">';
     h += '<div class="grid2">';
     h += '<label class="field">Status<select data-ch="b_status">' + STATUSES.map(function (o) { return '<option value="' + o[0] + '"' + (b.status === o[0] ? " selected" : "") + '>' + esc(o[1]) + '</option>'; }).join("") + '</select></label>';
     h += '<label class="field">Level<select data-ch="b_level">' + LEVELS.map(function (o) { return '<option value="' + o[0] + '"' + (b.level === o[0] ? " selected" : "") + '>' + esc(o[1]) + '</option>'; }).join("") + '</select></label>';
-    h += '<label class="field">Deck<select data-ch="b_deck"><option value="all">All decks</option>' + Object.keys(D.TOPICS).map(function (k) { return '<option value="' + k + '"' + (b.deck === k ? " selected" : "") + '>' + esc(D.TOPICS[k]) + '</option>'; }).join("") + '</select></label>';
+    h += '<label class="field">Deck<select data-ch="b_deck"><option value="all">All decks</option>' + topicKeys().map(function (k) { return '<option value="' + k + '"' + (b.deck === k ? " selected" : "") + '>' + esc(D.TOPICS[k]) + '</option>'; }).join("") + '</select></label>';
     h += '<label class="field">Word type<select data-ch="b_pos">' + POS.map(function (o) { return '<option value="' + o[0] + '"' + (b.pos === o[0] ? " selected" : "") + '>' + esc(o[1]) + '</option>'; }).join("") + '</select></label>';
+    h += '<label class="field">Sort cards<select data-ch="b_sort">' + [["topic", "Topic (A–Z)"], ["new", "New first"], ["due", "Due soonest"], ["word", "Word (A–Z)"]].map(function (o) { return '<option value="' + o[0] + '"' + ((b.sort || "topic") === o[0] ? " selected" : "") + '>' + o[1] + '</option>'; }).join("") + '</select></label>';
     h += '</div><div class="row between"><span class="note">Example sentences</span>' + sentToggle() + '</div><div class="row between"><b class="num">' + shown.length + ' words match</b>' + (b.status !== "all" || b.level !== "all" || b.deck !== "all" || b.pos !== "all" || c.search ? '<button class="textbtn" data-act="clearFilters">Clear filters</button>' : "") + '</div>';
     if (shown.length) {
       h += '<div class="grid2"><button class="btn" data-act="studyFiltered">Study these (' + Math.min(shown.length, sessSize()) + ')</button><button class="btn ghost" data-act="drillFiltered" data-m="cloze">Gap-fill these</button><button class="btn ghost" data-act="drillFiltered" data-m="quiz">Quiz these</button><button class="btn ghost" data-act="drillFiltered" data-m="match">Match these</button></div>';
@@ -947,7 +977,7 @@
     [["again", "Again", 0], ["hard", "Hard", 1], ["good", "Good", 2], ["easy", "Easy", 3]].forEach(function (b) {
       h += '<button class="' + b[0] + '" data-act="rate" data-q="' + b[2] + '">' + b[1] + '<span>' + ivlLabel(st, b[2]) + '</span></button>';
     });
-    h += '</div><p class="note center">Swipe the card: right = Good, left = Again<span class="kbd"> · keys 1–4</span>. Cards you mark Again come back once at the end.</p>';
+    h += '</div><p class="note center" id="flipHint">Swipe the card: right = Good, left = Again<span class="kbd"> · keys 1–4</span>. Cards you mark Again come back once at the end.</p>';
     if (aiReady()) {
       h += '<details class="practise"' + (sess.use || sess.check ? " open" : "") + '><summary class="textbtn">Practise: write a sentence with this word</summary><div class="row" style="margin-top:8px"><input type="text" class="grow" placeholder="Your sentence" data-in="useIt" value="' + esc(sess.use || "") + '" aria-label="Your sentence"><button class="btn ghost small" data-act="checkUse"' + (ui.busy ? " disabled" : "") + '>Check</button></div>' + busyBlock("checkUse");
       if (sess.check) h += '<div class="fix"><b style="color:' + (sess.check.ok ? "var(--good)" : "var(--bad)") + '">' + (sess.check.ok ? "Correct use" : "Not quite") + '</b><span>' + esc(sess.check.feedback) + '</span>' + (sess.check.better ? '<span class="muted">Better: ' + esc(sess.check.better) + '</span>' : "") + '</div>';
@@ -959,7 +989,7 @@
     var sess = ui.cards.session, s = srs();
     if (sess.i >= sess.queue.length) {
       var firstTot = sess.total || sess.done, acc = firstTot ? Math.round(100 * (firstTot - sess.again) / firstTot) : 0, more = ui.cards.mode === "review" ? buildQueue(ui.cards.deck).length : 0;
-      return '<section class="card hero center"><div class="hero-num">🎉</div><h2>Session complete</h2><div class="tiles"><div class="tile"><b>' + firstTot + '</b><span>cards reviewed' + (sess.done > firstTot ? " (+" + (sess.done - firstTot) + " repeat)" : "") + '</span></div><div class="tile"><b>' + acc + '%</b><span>remembered first time</span></div><div class="tile"><b>' + sess.again + '</b><span>marked Again</span></div></div><div class="grid2">' + (more ? '<button class="btn" data-act="nextBatch">Next ' + Math.min(more, sessSize()) + ' cards</button>' : '<button class="btn" data-act="mode" data-m="cloze">Gap-fill drill</button>') + '<button class="btn ghost" data-act="cardsHome">Done</button></div>' + (more ? '<p class="note center">' + more + ' more cards are ready. Short sessions with breaks help memory.</p>' : "") + '</section>';
+      return '<section class="card hero center"><div class="hero-num">🎉</div><h2>Session complete</h2><div class="tiles"><div class="tile"><b>' + firstTot + '</b><span>cards reviewed' + (sess.done > firstTot ? " (+" + (sess.done - firstTot) + " repeat)" : "") + '</span></div><div class="tile"><b>' + acc + '%</b><span>remembered first time</span></div><div class="tile"><b>' + sess.again + '</b><span>marked Again</span></div></div><div class="grid2">' + (more ? '<button class="btn" data-act="nextBatch">Next ' + Math.min(more, sessSize()) + ' cards</button>' : '<button class="btn" data-act="mode" data-m="cloze">Gap-fill drill</button>') + '<button class="btn ghost" data-act="go" data-tab="practice">Practice exercises</button><button class="btn ghost" data-act="cardsHome">Done</button></div>' + (more ? '<p class="note center">' + more + ' more cards are ready. Short sessions with breaks help memory.</p>' : "") + '</section>';
     }
     var id = sess.queue[sess.i], x = cardById(id);
     if (!x) { sess.i++; return viewReview(); }
@@ -969,7 +999,7 @@
     var h = '<section class="card session">' + sessHead("cardsHome", Math.min(sess.i, tot), tot, (extra > 0 ? '<span class="chip quiet" title="Cards you marked Again come back once">' + (sess.i >= tot ? "repeat " + (sess.i - tot + 1) + "/" + extra : "+" + extra + " again") + '</span>' : "") + (canSay() ? autoBtn : ""));
     h += '<div class="flipwrap' + (ui.noAnim ? " noanim" : "") + '" id="flipwrap"><div class="swipe-tag again" id="tagAgain">Again</div><div class="swipe-tag good" id="tagGood">Good</div>';
     h += '<div class="flipcard' + (sess.revealed ? " flipped" : "") + '" id="flipcard" tabindex="0" aria-describedby="flipHint">';
-    h += '<div class="face front"><div class="row between full"><span class="chip quiet">' + esc(D.TOPICS[x.topic] || "") + '</span><span><span class="cefr">' + esc(x.lvl) + '</span> <span class="lvl ' + lv + '">' + (lv === "review" ? "learnt" : lv) + '</span></span></div><div class="word">' + esc(x.w) + '</div><div class="pos">' + esc(x.pos || "") + ' · ' + esc(lvlName(x.lvl)) + '</div>' + speakBtn(x.w) + '<div class="hint">Do you know it? Say the meaning, then tap.</div></div>';
+    h += '<div class="face front"><div class="row between full"><span class="chip quiet">' + esc(D.TOPICS[x.topic] || "") + '</span><span><span class="cefr">' + esc(x.lvl) + '</span> <span class="lvl ' + lv + '">' + (lv === "review" ? "learnt" : lv) + '</span></span></div><div class="word" aria-live="polite" aria-atomic="true">' + esc(x.w) + '</div><div class="pos">' + esc(x.pos || "") + ' · ' + esc(lvlName(x.lvl)) + '</div>' + speakBtn(x.w) + '<div class="hint">Do you know it? Say the meaning, then tap.</div></div>';
     h += '<div class="face back"><div class="row"><div class="word sm grow">' + esc(x.w) + '</div>' + speakBtn(x.w) + '</div><div class="def">' + esc(x.def) + '</div>';
     if (x.bn) h += sess.bn ? '<div class="bn" lang="bn">' + esc(x.bn) + '</div>' : '<button class="textbtn" lang="bn" data-act="showBn">বাংলা অর্থ দেখুন</button>';
     h += '<div class="note">Examples</div>' + sentList(x, true, sess.more ? 0 : 3);
@@ -1341,13 +1371,29 @@
 
   // practice data (exercise bank, full tests, extra Task 1 prompts) loads after the first screen
   var lazyState = (window.IELTS_EXBANK && window.IELTS_TESTS) ? "done" : "idle";
+  var lazyError = "";
   function ensureLazy() {
-    if (lazyState !== "idle") return;
+    if (lazyState === "loading" || lazyState === "done") return;
     lazyState = "loading";
+    lazyError = "";
     var files = ["data6.js", "data7.js"], left = files.length;
+    var failed = [];
+    function finishFile() {
+      if (--left !== 0) return;
+      T1ALL = null;
+      if (failed.length || !window.IELTS_EXBANK || !window.IELTS_TESTS) {
+        lazyState = "failed";
+        lazyError = failed.length ? failed.join(", ") : "Exercise data was incomplete.";
+      } else {
+        lazyState = "done";
+      }
+      if (ui.tab === "practice" || (ui.tab === "write" && ui.write.task === 1)) softRender();
+    }
     files.forEach(function (f) {
       var sc = document.createElement("script"); sc.src = f; sc.async = true;
-      sc.onload = sc.onerror = function () { if (--left === 0) { lazyState = "done"; T1ALL = null; if (ui.tab === "practice" || (ui.tab === "write" && ui.write.task === 1)) softRender(); } };
+      sc.setAttribute("data-load-state", "loading");
+      sc.onload = function () { sc.setAttribute("data-load-state", "loaded"); finishFile(); };
+      sc.onerror = function () { sc.setAttribute("data-load-state", "error"); failed.push(f); sc.remove(); finishFile(); };
       document.body.appendChild(sc);
     });
   }
@@ -1378,13 +1424,14 @@
     return list[0] ? list[0].id : "mixed";
   }
   function viewPractice() {
-    if (lazyState !== "done") { ensureLazy(); }
+    if (lazyState === "idle") { ensureLazy(); }
     var p = ui.practice, types = qtypes(p.kind), cur = p.kind === "reading" ? p.rtype : p.ltype;
     var h = '<section class="card"><h2>Reading and Listening drills</h2><div class="seg"><button data-act="pKind" data-k="reading" aria-pressed="' + (p.kind === "reading") + '">Reading</button><button data-act="pKind" data-k="listening" aria-pressed="' + (p.kind === "listening") + '">Listening</button></div>';
     h += '<label class="field">Question type (' + types.length + ' official types)<select data-ch="' + (p.kind === "reading" ? "rtype" : "ltype") + '"><option value="mixed"' + (cur === "mixed" ? " selected" : "") + '>Mixed exam-style set (3 types)</option>' + types.map(function (t) { return '<option value="' + t.id + '"' + (t.id === cur ? " selected" : "") + '>' + esc(t.name) + '</option>'; }).join("") + '</select></label>';
     var tt = qtypeById(p.kind, cur);
     h += '<div class="tipbox"><b>' + esc(tt ? tt.name : "Mixed set") + '</b><span>' + esc(tt ? tt.tip : "Like the real test: one passage or recording with several question types. Read each instruction and word limit carefully.") + '</span></div>';
-    if (lazyState !== "done") h += '<p class="note">Loading exercises…</p>';
+    if (lazyState === "loading") h += '<p class="note">Loading exercises…</p>';
+    if (lazyState === "failed") h += '<div class="notice card"><b>Exercises could not be loaded.</b><p class="note">' + esc(lazyError) + '</p><button class="btn small" data-act="retryLazy">Retry loading</button></div>';
     var bankEx = (window.IELTS_EXBANK || []).filter(function (x) { return x.kind === p.kind && (cur === "mixed" || x.qtype === cur); });
     if (cur === "mixed") {
       var smp = D4.SAMPLES.filter(function (s) { return s.kind === p.kind; }), scs0 = get("samplescores") || {};
@@ -1781,7 +1828,7 @@
     nextBatch: function () { var q = buildQueue(ui.cards.deck); if (!q.length) { ui.cards.mode = "home"; render(); return; } startSession(q); },
     toggleAdd: function () { ui.cards.addOpen = !ui.cards.addOpen; render(); if (ui.cards.addOpen) { var aw = view.querySelector('[data-in="add_w"]'); if (aw) aw.focus(); } },
     showMoreCards: function () { ui.cards.showN = (ui.cards.showN || 40) + 50; render(); },
-    clearFilters: function () { ui.cards.b = { deck: "all", level: "all", status: "all", pos: "all" }; ui.cards.search = ""; render(); },
+    clearFilters: function () { ui.cards.b = { deck: "all", level: "all", status: "all", pos: "all", sort: "topic" }; ui.cards.search = ""; render(); },
     studyFiltered: function () { var ids = filterCards(browseFilter()).map(function (c) { return c.id; }); var s = srs(); ids.sort(function (a, b) { return ((s.cards[a] || {}).due || 0) - ((s.cards[b] || {}).due || 0); }); startSession(ids); },
     drillFiltered: function (el) {
       var pool = filterCards(browseFilter()), m = el.getAttribute("data-m");
@@ -2054,6 +2101,7 @@
     delSpeak: function (el) { var id = el.getAttribute("data-id"); ui.confirm = { key: "speak:" + id, run: function () { del(id); idb(function (st) { st.delete(id); }); ui.speak.view = null; } }; render(); },
 
     // practice
+    retryLazy: function () { lazyState = "idle"; ensureLazy(); softRender(); },
     pKind: function (el) { ui.practice.kind = el.getAttribute("data-k"); render(); },
     prepOffline: async function () {
       var plan = [["reading", "mixed"], ["reading", weakestType("reading")], ["listening", "mixed"], ["listening", weakestType("listening")]], made = 0;
@@ -2237,9 +2285,9 @@
     if (!mine) return theirs;
     if (JSON.stringify(mine) === JSON.stringify(theirs)) return null;
     if (k === "srs") {
-      var out = { cards: Object.assign({}, mine.cards || {}), log: Object.assign({}, mine.log || {}), newLog: Object.assign({}, mine.newLog || {}), updated: new Date().toISOString() };
+      var out = { cards: Object.assign({}, mine.cards || {}), log: Object.assign({}, mine.log || {}), newLog: Object.assign({}, mine.newLog || {}), drillLog: Object.assign({}, mine.drillLog || {}), updated: new Date().toISOString() };
       Object.keys(theirs.cards || {}).forEach(function (id) { var a = out.cards[id], b = theirs.cards[id]; if (!a || (b.last || 0) > (a.last || 0)) out.cards[id] = b; });
-      ["log", "newLog"].forEach(function (f) { Object.keys(theirs[f] || {}).forEach(function (d) { out[f][d] = Math.max(out[f][d] || 0, theirs[f][d] || 0); }); });
+      ["log", "newLog", "drillLog"].forEach(function (f) { Object.keys(theirs[f] || {}).forEach(function (d) { out[f][d] = Math.max(out[f][d] || 0, theirs[f][d] || 0); }); });
       return out;
     }
     if (/^\d{4}-\d{2}-\d{2}$/.test(k)) {
@@ -2254,6 +2302,28 @@
     if ((theirs.updated || "") > (mine.updated || "")) return theirs;
     return null;
   }
+  window.addEventListener("ielts:cdmock-history", function (event) {
+    var records = Array.isArray(event.detail) ? event.detail : [event.detail];
+    var saved = get("mocks"), list = ((saved && saved.list) || []).slice(), changed = false;
+    records.forEach(function (record) {
+      if (!record || record.mode !== "full" || !record.listening || !record.reading || !record.writing) return;
+      var scores = [record.listening.band, record.reading.band, record.writing.band, record.speaking].map(Number);
+      if (scores.some(function (value) { return !isFinite(value) || value <= 0 || value > 9; })) return;
+      var date = String(record.date || "").slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+      var mock = { id: "cd_" + record.id, date: date, L: scores[0], R: scores[1], W: scores[2], S: scores[3], source: "CD IELTS" };
+      var index = list.findIndex(function (item) { return item.id === mock.id; });
+      if (index >= 0 && JSON.stringify(list[index]) === JSON.stringify(mock)) return;
+      if (index >= 0) list[index] = mock;
+      else list.push(mock);
+      changed = true;
+      if (date === today()) autoTick(["mock"]);
+    });
+    if (changed) {
+      put("mocks", { list: list, updated: new Date().toISOString() });
+      if (ui.tab === "today" || ui.tab === "progress") softRender();
+    }
+  });
   function resultFor(kind) {
     if (kind === "essay") return ui.write.result;
     if (kind === "speak") return ui.speak.result;

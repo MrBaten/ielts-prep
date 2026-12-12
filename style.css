@@ -537,3 +537,14 @@ summary .cefr + .lvl { margin-left: 6px; }
 @media (min-width: 1000px) { .pies figure svg { max-width: 220px; margin: 0 auto; } }
 .updatebar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 30; background: var(--ink); color: var(--bg); border-radius: 12px; padding: 8px 8px 8px 14px; display: flex; gap: 10px; align-items: center; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
 @media (min-width: 1000px) { .updatebar { bottom: 24px; } }
+
+/* Flashcard sessions: clearer touch targets and spacing on phones */
+.sesshead .iconbtn { min-width: 44px; min-height: 44px; }
+.rate button { min-height: 48px; }
+.deckchip { min-height: 44px; }
+@media (max-width: 480px) {
+  .rate { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .rate button { min-height: 52px; }
+  .flipcard { min-height: min(410px, 52vh); }
+  .face .word { font-size: clamp(28px, 8vw, 36px); }
+}

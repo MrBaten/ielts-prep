@@ -34,6 +34,7 @@ he: 1, she: 1, i: 1, you: 1, their: 1, our: 1, my: 1, your: 1, can: 1, will: 1
 var state = {
 open: false,
 loadingData: false,
+dataLoadError: "",
 screen: "lobby", // lobby | listening | reading | writing | results
 mode: "full",    // full | listening | reading | writing
 stages: [],
@@ -268,30 +269,61 @@ localStorage.setItem(key, JSON.stringify(val));
 } catch (e) {
 }
 }
+var scriptLoads = {};
 function loadScriptOnce(src) {
-return new Promise(function (resolve) {
+var globalReady = src.indexOf("data6.js") !== -1 ? window.IELTS_EXBANK : window.IELTS_TESTS;
+if (globalReady) return Promise.resolve(true);
+if (scriptLoads[src]) return scriptLoads[src];
 var existing = document.querySelector('script[src*="' + src + '"]');
-if (existing) {
-resolve(true);
-return;
+if (existing && existing.getAttribute("data-load-state") === "error") {
+existing.remove();
+existing = null;
 }
-var s = document.createElement("script");
+if (existing && existing.getAttribute("data-load-state") === "loaded") {
+existing.remove();
+existing = null;
+}
+var s = existing || document.createElement("script");
+var promise = new Promise(function (resolve) {
+var settled = false;
+function finish(ok) {
+if (settled) return;
+settled = true;
+s.setAttribute("data-load-state", ok ? "loaded" : "error");
+resolve(ok);
+}
+s.addEventListener("load", function () { finish(true); }, { once: true });
+s.addEventListener("error", function () { finish(false); }, { once: true });
+if (!existing) {
 s.src = src;
 s.async = false;
-s.onload = function () { resolve(true); };
-s.onerror = function () { resolve(false); };
+s.setAttribute("data-load-state", "loading");
 document.head.appendChild(s);
+}
 });
+scriptLoads[src] = promise.then(function (ok) {
+if (!ok) delete scriptLoads[src];
+return ok;
+});
+return scriptLoads[src];
 }
 function ensureTestsLoaded() {
 var list = getTestsArray();
-if (list.length > 0) return Promise.resolve(list);
+if (list.length > 0) { state.loadingData = false; state.dataLoadError = ""; return Promise.resolve(list); }
 state.loadingData = true;
+state.dataLoadError = "";
 return loadScriptOnce("data6.js")
-.then(function () { return loadScriptOnce("data7.js"); })
-.then(function () {
+.then(function (ok) { if (!ok) throw new Error("Could not load data6.js."); return loadScriptOnce("data7.js"); })
+.then(function (ok) {
+if (!ok) throw new Error("Could not load data7.js.");
+var tests = getTestsArray();
+if (!tests.length) throw new Error("No IELTS tests were found after loading the test data.");
 state.loadingData = false;
-return getTestsArray();
+return tests;
+}).catch(function (err) {
+state.loadingData = false;
+state.dataLoadError = err && err.message ? err.message : "The IELTS test data could not be loaded.";
+throw err;
 });
 }
 function getTestsArray() {
@@ -978,6 +1010,9 @@ resolved: false
 if (existing.length > 500) existing = existing.slice(existing.length - 500);
 saveJson(MISTAKES_KEY, existing);
 }
+function publishExamHistory(records) {
+window.dispatchEvent(new CustomEvent("ielts:cdmock-history", { detail: records }));
+}
 function saveExamHistory(res) {
 var history = loadJson(HISTORY_KEY, []);
 if (!Array.isArray(history)) history = [];
@@ -997,6 +1032,7 @@ if (idx >= 0) history[idx] = record;
 else history.unshift(record);
 if (history.length > 50) history = history.slice(0, 50);
 saveJson(HISTORY_KEY, history);
+publishExamHistory([record]);
 }
 function finishExamAndScore() {
 stopTts();
@@ -1282,6 +1318,9 @@ var modes = [
 ];
 var history = loadJson(HISTORY_KEY, []);
 var html = '<div class="cd-scroll"><div class="cd-lobby">';
+if (state.dataLoadError) {
+html += '<div class="cd-card"><h2>Could not load the IELTS test bank</h2><p class="cd-muted">' + esc(state.dataLoadError) + '</p><button type="button" class="cd-btn" data-cd-act="retry-data">Retry loading</button></div>';
+}
 html +=
 '<div class="cd-card">' +
 '<h2>1. Choose Exam Mode</h2>' +
@@ -1694,6 +1733,8 @@ topFlag.innerHTML = "&#9873; " + (f ? "Flagged Q" + state.activeQNum : "Review /
 }
 }
 function bindOverlayEvents(root) {
+if (root.getAttribute("data-events-bound") === "true") return;
+root.setAttribute("data-events-bound", "true");
 root.addEventListener("click", function (e) {
 var btn = e.target.closest("button");
 if (!btn) return;
@@ -1721,6 +1762,12 @@ return;
 if (act === "exit") { showExitConfirm(); return; }
 if (act === "close-now") { closeOverlay(); return; }
 if (act === "back-lobby") { state.screen = "lobby"; renderOverlay(); return; }
+if (act === "retry-data") {
+var retry = ensureTestsLoaded();
+renderOverlay();
+retry.then(function () { state.dataLoadError = ""; if (state.open && state.screen === "lobby") renderOverlay(); }, function () { if (state.open && state.screen === "lobby") renderOverlay(); });
+return;
+}
 if (act === "start") { startExam(); return; }
 if (act === "next-stage") { advanceStage(); return; }
 if (act === "randomize") {
@@ -1879,11 +1926,15 @@ injectStyles();
 state.open = true;
 state.screen = "lobby";
 document.documentElement.style.overflow = "hidden";
+var testsLoad = ensureTestsLoaded();
 renderOverlay();
-ensureTestsLoaded().then(function () {
+testsLoad.then(function () {
+state.dataLoadError = "";
 if (state.open && state.screen === "lobby") {
 renderOverlay();
 }
+}, function () {
+if (state.open && state.screen === "lobby") renderOverlay();
 });
 }
 function closeOverlay() {
@@ -1942,6 +1993,7 @@ close: closeOverlay,
 roundIeltsBand: roundIeltsBand,
 getHistory: function () { return loadJson(HISTORY_KEY, []); }
 };
+publishExamHistory(loadJson(HISTORY_KEY, []));
 if (document.readyState === "loading") {
 document.addEventListener("DOMContentLoaded", bindAutoInject);
 } else {
