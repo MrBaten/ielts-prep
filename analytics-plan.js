@@ -21,6 +21,7 @@ OWN_STORAGE_KEYS[STORAGE_KEYS.STUDY_PLAN] = true;
 var uiState = {
 filter: "all",
 editingPlan: false,
+planExpanded: false,
 modalOpen: false,
 modalQueue: [],
 modalIndex: 0,
@@ -794,6 +795,12 @@ style.textContent = [
 ".ap-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }",
 ".ap-title { margin: 0; font-size: 1.08rem; font-weight: 700; color: var(--ink, #e8ecf1); display: flex; align-items: center; gap: 8px; }",
 ".ap-subtitle { margin: 2px 0 0; font-size: 0.84rem; color: var(--muted, #9aa4b2); }",
+".ap-countdown-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }",
+".ap-countdown-value { margin-top: 2px; font-size: 1.7rem; line-height: 1.1; font-weight: 800; color: var(--accent, #4f8cff); font-variant-numeric: tabular-nums; }",
+".ap-details { margin-top: 12px; border-top: 1px solid var(--line, rgba(0,0,0,0.12)); padding-top: 10px; }",
+".ap-details > summary { cursor: pointer; color: var(--muted, #9aa4b2); font-size: 0.86rem; font-weight: 700; }",
+".ap-details-body { display: grid; gap: 12px; margin-top: 12px; }",
+".ap-plan-actions { justify-content: flex-end; }",
 ".ap-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }",
 ".ap-btn { appearance: none; border: 1px solid var(--line, rgba(255,255,255,0.12)); background: var(--surface-2, #1f2430); color: var(--ink, #e8ecf1); padding: 7px 12px; border-radius: 9px; font-size: 0.84rem; font-weight: 600; cursor: pointer; transition: opacity 0.15s ease, transform 0.1s ease, border-color 0.15s ease; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }",
 ".ap-btn:hover { border-color: var(--accent, #4f8cff); }",
@@ -1227,6 +1234,10 @@ openRetryModal();
 }
 function renderStudyPlanCard(container, data) {
 var existing = document.getElementById(WIDGET_IDS.STUDY_PLAN);
+if (existing) {
+var existingDetails = existing.querySelector(".ap-details");
+if (existingDetails) uiState.planExpanded = existingDetails.open;
+}
 var card = existing || document.createElement("section");
 card.id = WIDGET_IDS.STUDY_PLAN;
 card.className = "card ap-card";
@@ -1257,18 +1268,13 @@ var countdownDisplay = daysLeft > 0
 ? daysLeft + " day" + (daysLeft === 1 ? "" : "s")
 : (daysLeft === 0 ? "Exam Day!" : "Passed");
 var headerHtml = [
-'<div class="ap-header">',
+'<div class="ap-countdown-row">',
 '  <div>',
-'    <h3 class="ap-title">Exam Countdown &amp; Adaptive Study Plan</h3>',
-'    <p class="ap-subtitle">' + escapeHtml(phase.desc) + '</p>',
+'    <h3 class="ap-title">Exam countdown</h3>',
+'    <div class="ap-countdown-value">' + escapeHtml(countdownDisplay) + '</div>',
+'    <p class="ap-subtitle">' + escapeHtml(plan.examDate) + (plan.hasConfiguredExamDate ? "" : " · set your exam date") + '</p>',
 '  </div>',
-'  <div class="ap-actions">',
-rebalance.extraMins > 0
-? '<span class="ap-badge ap-badge-warn" title="Adjusted for ' + rebalance.missedDays + ' missed study day(s) in the last 7 days">Rebalanced (+' + rebalance.extraMins + ' min to stay on track)</span>'
-: "",
-'    <button type="button" class="ap-btn ap-btn-sm" data-ap-plan="rebalance-reset">Reset / Rebalance Week</button>',
-'    <button type="button" class="ap-btn ap-btn-sm" data-ap-plan="toggle-edit">' + (uiState.editingPlan ? "Cancel" : "Edit Plan") + '</button>',
-'  </div>',
+'  <button type="button" class="ap-btn ap-btn-sm" data-ap-plan="toggle-edit">' + (uiState.editingPlan ? "Cancel" : "Edit plan") + '</button>',
 '</div>'
 ].join("");
 var editFormHtml = "";
@@ -1288,11 +1294,6 @@ editFormHtml = [
 }
 var tilesHtml = [
 '<div class="ap-stats-grid">',
-'  <div class="ap-stat-tile">',
-'    <div class="ap-stat-k">Countdown</div>',
-'    <div class="ap-stat-v">' + escapeHtml(countdownDisplay) + '</div>',
-'    <div class="ap-stat-sub">' + escapeHtml(plan.examDate) + (plan.hasConfiguredExamDate ? "" : " (default)") + '</div>',
-'  </div>',
 '  <div class="ap-stat-tile">',
 '    <div class="ap-stat-k">Phase</div>',
 '    <div class="ap-stat-v"><span class="ap-badge ap-badge-' + phase.tone + '">' + escapeHtml(phase.name) + '</span></div>',
@@ -1334,7 +1335,13 @@ return [
 '</div>'
 ].join("");
 }).join("");
-card.innerHTML = headerHtml + editFormHtml + tilesHtml + progressHtml + '<div class="ap-quota-list">' + quotasHtml + '</div>';
+card.innerHTML = headerHtml +
+'<details class="ap-details"' + (uiState.planExpanded || uiState.editingPlan ? " open" : "") + '><summary>Adaptive plan · ' + escapeHtml(phase.name) + ' · ' + completedCount + '/' + adaptive.quotas.length + ' tasks</summary><div class="ap-details-body">' +
+(rebalance.extraMins > 0 ? '<p class="ap-badge ap-badge-warn" title="Adjusted for ' + rebalance.missedDays + ' missed study day(s) in the last 7 days">Rebalanced (+' + rebalance.extraMins + ' min to stay on track)</p>' : "") +
+editFormHtml + '<div class="ap-actions ap-plan-actions"><button type="button" class="ap-btn ap-btn-sm" data-ap-plan="rebalance-reset">Reset / Rebalance Week</button></div>' +
+tilesHtml + progressHtml + '<div class="ap-quota-list">' + quotasHtml + '</div></div></details>';
+var planDetails = card.querySelector(".ap-details");
+if (planDetails) planDetails.addEventListener("toggle", function () { uiState.planExpanded = planDetails.open; });
 if (!existing) {
 var firstCard = container.querySelector(".card:not([data-ap-widget])");
 if (firstCard && firstCard.parentNode) {
@@ -1347,6 +1354,7 @@ var toggleEditBtn = card.querySelector('[data-ap-plan="toggle-edit"]');
 if (toggleEditBtn) {
 toggleEditBtn.addEventListener("click", function () {
 uiState.editingPlan = !uiState.editingPlan;
+if (uiState.editingPlan) uiState.planExpanded = true;
 renderAll();
 });
 }
