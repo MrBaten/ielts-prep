@@ -757,6 +757,7 @@
     var st = settings(), t = today();
     var toExam = diffDays(t, st.exam);
     $("countdown").textContent = toExam > 0 ? toExam + " days to exam" : (toExam === 0 ? "Exam today" : "Exam done");
+    $("countdown").hidden = ui.tab === "today";
     $("targetChip").textContent = "Target " + band(st.target) + (st.stretch > st.target ? " · aim " + band(st.stretch) : "");
     $("phaseLine").textContent = isAppsMode(t) ? "Applications phase" : "IELTS Academic · exam " + short(st.exam);
     var links = document.querySelectorAll(".tabbar a");
@@ -804,6 +805,8 @@
     var dAcc = drills7.length ? Math.round(100 * drills7.reduce(function (a, d) { return a + d.score; }, 0) / Math.max(1, drills7.reduce(function (a, d) { return a + d.total; }, 0))) : null;
     var graded = essays7.filter(function (e) { return e.result && e.result.overall; });
     var essayAvg = graded.length ? (graded.reduce(function (a, e) { return a + Number(e.result.overall); }, 0) / graded.length) : null;
+    var streak = 0, cur = scoreOf(t).floor ? t : addDays(t, -1);
+    while (scoreOf(cur).floor && streak < 400) { streak++; cur = addDays(cur, -1); }
 
     var h = backupDue() ? '<section class="card notice"><b>Back up your progress</b><p class="note">It has been over 2 weeks. A backup file keeps your words safe if the phone is reset.</p><div class="row"><button class="btn small" data-act="downloadBackup">Save backup file</button><button class="btn ghost small" data-act="snoozeBackup">Later</button></div></section>' : "";
     var ready = Math.min(due + newCount, sessSize());
@@ -811,6 +814,9 @@
     h += ready ? '<button class="btn big wide" data-act="todayReview">Next: review ' + ready + ' cards · ~' + estMin(ready) + ' min</button>' : '<button class="btn big wide" data-act="go" data-tab="' + (weak ? weak.tab : "practice") + '">Next: ' + (weak ? "practise " + esc(weak.name) : "a Reading or Listening exercise") + '</button>';
     h += '<div class="tiles">';
     h += '<button class="tile' + (due > 30 ? " alert" : "") + '" data-act="go" data-tab="cards"><b>' + due + '</b><span>flashcards due' + (newCount ? " · " + newCount + " new" : "") + ' · ~' + estMin(Math.min(due + newCount, sessSize())) + ' min a session' + (ui.cards.level !== "all" ? " · " + { basic: "Basic", inter: "Intermediate", adv: "Advanced" }[ui.cards.level] : "") + '</span></button>';
+    h += '<div class="tile"><b>' + fmtMin(s.min) + '</b><span>studied today · ' + s.n + '/' + s.count + ' tasks</span></div>';
+    h += '<div class="tile"><b>' + streak + '</b><span>day streak</span></div></div>';
+    h += '<details class="today-more"><summary>More progress</summary><div class="tiles">';
     if (weak) {
       var gap = st.target - weak.band;
       h += '<button class="tile' + (gap > 0 ? " alert" : "") + '" data-act="go" data-tab="' + weak.tab + '"><b>' + esc(weak.name) + '</b><span>weakest skill · ' + band(weak.band) + (gap > 0 ? ", " + gap.toFixed(1) + " below target" : "") + '</span></button>';
@@ -818,11 +824,11 @@
       h += '<button class="tile" data-act="go" data-tab="progress"><b>?</b><span>weakest skill: log a mock test to find it</span></button>';
     }
     h += '<button class="tile" data-act="go" data-tab="write"><b>' + essays7.length + '</b><span>' + (essays7.length === 1 ? "essay" : "essays") + ' this week' + (essayAvg ? " · avg " + band(Math.round(essayAvg * 2) / 2) : "") + '</span></button>';
-    h += '</div><p class="note">Last 7 days: ' + plural(reviews7, "card review") + ' · ' + plural(speaks7, "speaking session") + ' · ' + plural(drills7.length, "drill") + (dAcc !== null ? " (" + dAcc + "% correct)" : "") + '.</p></section>';
+    h += '</div><p class="note">Last 7 days: ' + plural(reviews7, "card review") + ' · ' + plural(speaks7, "speaking session") + ' · ' + plural(drills7.length, "drill") + (dAcc !== null ? " (" + dAcc + "% correct)" : "") + '.</p></details></section>';
 
     // routine
     var label = k === t ? "Today" : (k === addDays(t, -1) ? "Yesterday" : (k === addDays(t, 1) ? "Tomorrow" : WD[dateOf(k).getDay()]));
-    h += '<section class="card"><h2>Routine</h2><div class="datebar"><button class="iconbtn" data-act="dayPrev" aria-label="Previous day">' + ICON.prev + '</button><div class="label">' + label + '<small>' + esc(pretty(k)) + '</small></div><button class="iconbtn" data-act="dayNext" aria-label="Next day">' + ICON.next + '</button></div>';
+    h += '<section class="card"><h2>Daily checklist</h2><div class="datebar"><button class="iconbtn" data-act="dayPrev" aria-label="Previous day">' + ICON.prev + '</button><div class="label">' + label + '<small>' + esc(pretty(k)) + '</small></div><button class="iconbtn" data-act="dayNext" aria-label="Next day">' + ICON.next + '</button></div>';
     if (k !== t) h += '<button class="btn ghost small" data-act="dayToday">Back to today</button>';
     h += '<div class="seg" role="group" aria-label="What kind of day is it?">';
     TYPES.forEach(function (ty) { h += '<button type="button" data-act="setType" data-type="' + ty.id + '" aria-pressed="' + (ty.id === r.type) + '">' + ty.name + '<span>' + ty.hint + '</span></button>'; });
@@ -833,20 +839,18 @@
       var on = r.done.indexOf(it.id) !== -1;
       h += '<li><label class="task' + (on ? " done" : "") + '" for="cb-' + it.id + '"><input type="checkbox" id="cb-' + it.id + '" data-ch="tick" data-id="' + it.id + '"' + (on ? " checked" : "") + '><span class="t">' + esc(it.t) + '</span><span class="m">' + fmtMin(it.m) + '</span></label>' + (GO[it.id] ? '<button class="iconbtn sm go" data-act="go" data-tab="' + (it.id === "weak" ? (weak ? weak.tab : "progress") : GO[it.id]) + '" aria-label="Open ' + esc(it.t) + '">›</button>' : "") + '</li>';
     });
-    h += '</ul><p class="note">Some items tick themselves: finishing your review cards (or 20 reviews), a marked essay, a saved speaking session, a finished drill or a logged mock test.</p></section>';
+    h += '</ul></section>';
 
     // record
-    var streak = 0, cur = scoreOf(t).floor ? t : addDays(t, -1);
-    while (scoreOf(cur).floor && streak < 400) { streak++; cur = addDays(cur, -1); }
     var met = 0, mins = 0;
     for (var j = 0; j < 7; j++) { var sc = scoreOf(addDays(t, -j)); if (sc.floor) met++; mins += sc.min; }
-    h += '<section class="card"><h2>Last 14 days</h2><div class="tiles">';
+    h += '<section class="card"><details class="history-details"><summary><b>Study history</b><span>' + streak + ' day streak · ' + (mins >= 60 ? Math.floor(mins / 60) + "h" + (mins % 60 ? " " + (mins % 60) + "m" : "") : mins + "m") + ' this week</span></summary><h2>Last 14 days</h2><div class="tiles">';
     h += '<div class="tile"><b>' + streak + '</b><span>day streak</span></div><div class="tile"><b>' + met + '/7</b><span>days met the floor</span></div><div class="tile"><b>' + (mins >= 60 ? Math.floor(mins / 60) + "h" + (mins % 60 ? " " + (mins % 60) + "m" : "") : mins + "m") + '</b><span>studied, last 7 days</span></div></div><div class="strip">';
     for (var d = 13; d >= 0; d--) {
       var dk = addDays(t, -d), sc2 = scoreOf(dk);
       h += '<button class="day' + (sc2.full ? " full" : (sc2.floor ? " partial" : "")) + (dk === k ? " sel" : "") + '" data-act="pickDay" data-day="' + dk + '" aria-label="' + esc(pretty(dk)) + ': ' + sc2.min + ' minutes"></button>';
     }
-    h += '</div><div class="row between note"><span>' + short(addDays(t, -13)) + '</span><span>Today</span></div><div class="legend"><span><i></i>Not met</span><span><i class="p"></i>30+ min</span><span><i class="f"></i>All tasks done</span></div></section>';
+    h += '</div><div class="row between note"><span>' + short(addDays(t, -13)) + '</span><span>Today</span></div><div class="legend"><span><i></i>Not met</span><span><i class="p"></i>30+ min</span><span><i class="f"></i>All tasks done</span></div></details></section>';
     return h;
   }
 
