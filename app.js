@@ -441,6 +441,7 @@
   }
 
   // ================= Claude capabilities =================
+  var V = window.IELTSVoice || null; // recorded natural voices (voice.js)
   var AI = null, TTS = null, DICT = null, ttsOff = false;
   var dictState = "idle";
 
@@ -596,7 +597,7 @@
     try { var v = speechSynthesis.getVoices(); if (v.length) voiceOK = v.some(function (x) { return /^en/i.test(x.lang); }); } catch (e) { voiceOK = false; }
   }
   if ("speechSynthesis" in window) { checkVoices(); try { speechSynthesis.addEventListener("voiceschanged", function () { var before = voiceOK; checkVoices(); if (before !== voiceOK) render(); }); } catch (e) {} setTimeout(function () { if (voiceOK === null) { voiceOK = false; render(); } }, 2500); }
-  function canSay() { return !ttsOff && (!!TTS || (("speechSynthesis" in window) && voiceOK !== false)); }
+  function canSay() { return !!(V && V.ready) || (!ttsOff && (!!TTS || (("speechSynthesis" in window) && voiceOK !== false))); }
   // ---- clear speech: pick the best English voice, never distort pitch, speak sentence by sentence ----
   var NOVELTY = /espeak|compact|novelty|albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|good news|hysterical|jester|organ|pipe|superstar|trinoids|whisper|wobble|zarvox|fred|junior|ralph|kathy|grandma|grandpa|eddy|flo|reed|rocko|sandy|shelley/i;
   function voiceScore(v) {
@@ -650,6 +651,15 @@
   }
   var sayRun = 0;
   function say(text, rate) {
+    if (V && V.has(text)) {
+      stopSay();
+      var mine = sayRun;
+      return V.speak(text, speechRate(rate) / 0.95).catch(function () { if (mine === sayRun) return sayDevice(text, rate); });
+    }
+    return sayDevice(text, rate);
+  }
+  function sayDevice(text, rate) {
+    if (V) V.stop();
     if (ttsOff) return Promise.resolve();
     if (TTS) {
       return TTS.speak(String(text).slice(0, 1900), { language: "en-GB", rate: speechRate(rate) }).catch(function (e) {
@@ -662,11 +672,16 @@
   }
   function stopSay() {
     sayRun++;
+    if (V) V.stop();
     if (TTS) TTS.stop().catch(function () {});
     try { speechSynthesis.cancel(); } catch (e) {}
   }
+  function loadSavedAudio() {
+    if (!V || !("caches" in window)) return;
+    Promise.all([V.saved("w"), V.saved("l")]).then(function (r) { ui.savedAudio = { w: r[0], l: r[1] }; if (ui.tab === "settings" && !ui.dl) render(); }, function () { ui.savedAudio = { w: { have: 0, all: 1 }, l: { have: 0, all: 1 } }; });
+  }
   function speakBtn(text) {
-    if (!canSay()) return "";
+    if (!canSay() && !(V && V.has(text))) return "";
     return '<button class="iconbtn speak" data-act="say" data-text="' + esc(text) + '" aria-label="Listen to pronunciation">' + ICON.sound + "</button>";
   }
 
@@ -936,12 +951,12 @@
     ];
     var L = bn ? ' lang="bn"' : "";
     var qa = bn ? [
-      ["ইন্টারনেট ছাড়া চলবে?", "হ্যাঁ। একবার ইন্টারনেট চালু রেখে খুলুন, তারপর অফলাইনেও চলবে। শুধু AI মার্কিংয়ের জন্য ইন্টারনেট লাগে।"],
+      ["ইন্টারনেট ছাড়া চলবে?", "হ্যাঁ। একবার ইন্টারনেট চালু রেখে খুলুন, তারপর অফলাইনেও চলবে। সুন্দর ভয়েসগুলো অফলাইনে পেতে Settings → Voice থেকে ডাউনলোড করে রাখুন। AI মার্কিংয়ের জন্য ইন্টারনেট লাগে।"],
       ["আমার অগ্রগতি কোথায় থাকে?", "শুধু এই ডিভাইসে। ব্রাউজারের ডেটা মুছে ফেললে অগ্রগতিও মুছে যাবে। তাই মাঝে মাঝে Settings থেকে backup রাখুন।"],
       ["AI মার্কিং কি লাগবেই?", "না, এটি ঐচ্ছিক। ব্যবহার করতে চাইলে নিজের API key লাগবে এবং খরচ আপনার API অ্যাকাউন্ট থেকে কাটা হবে।"],
       ["এখানকার ব্যান্ড স্কোর কি অফিসিয়াল?", "না, সব স্কোর আনুমানিক। এই অ্যাপ IELTS-এর অফিসিয়াল কোনো পণ্য নয়।"]
     ] : [
-      ["Does it work without internet?", "Yes. Open it once while you are online and it will work offline after that. Only AI marking needs internet."],
+      ["Does it work without internet?", "Yes. Open it once while you are online and it will work offline after that. To keep the natural voices offline, download them in Settings, under Voice. AI marking needs internet."],
       ["Where is my progress saved?", "Only on this device. If you clear your browser data, your progress is deleted too, so save a backup from Settings now and then."],
       ["Do I need AI marking?", "No, it is optional. To use it you need your own API key, and your API account is charged for it."],
       ["Are the band scores official?", "No. Every score here is an estimate. This app is not an official IELTS product."]
@@ -1872,14 +1887,22 @@
     h += '<label class="field">Cards in one session<select data-ch="set_sess">' + opt([5, 8, 10, 12, 15].map(function (b) { return [b, b]; }), sessSize()) + '</select></label>';
     h += '<label class="field">Example sentences<select data-ch="set_exl">' + opt([["both", "Basic and advanced"], ["b", "Basic only"], ["a", "Advanced only"]], st.exLevel || "both") + '</select></label></div></section>';
 
-    h += '<section class="card"><h2>Voice</h2><div class="grid2">';
+    h += '<section class="card"><h2>Voice</h2>' + (V && V.ready ? '<p class="note">Listening recordings, words and speaking questions use recorded natural voices. Example sentences and your own words use your phone’s voice.</p>' : "");
+    h += '<label class="field">Speaking speed<select data-ch="set_rate">' + [[0.8, "Slow"], [0.9, "A little slow"], [0.95, "Clear (default)"], [1, "Normal"], [1.1, "Fast (test speed)"]].map(function (o) { return '<option value="' + o[0] + '"' + ((+st.voiceRate || 0.95) === o[0] ? " selected" : "") + '>' + o[1] + '</option>'; }).join("") + '</select></label>';
+    h += '<button class="btn ghost" data-act="testVoice">▶ Test the voice</button>';
+    if (V && V.ready && "caches" in window && !window.claude) {
+      var sv = ui.savedAudio, row = function (k, name) {
+        var s = sv && sv[k], full = s && s.have >= s.all;
+        return '<div class="row between"><span>' + name + '<span class="note block">' + (full ? "Saved on this device" : "About " + (V.mb[k] || "?") + " MB" + (s && s.have ? ", " + s.have + " of " + s.all + " saved" : "")) + '</span></span>' + (full ? "" : '<button class="btn ghost small" data-act="downloadAudio" data-k="' + k + '"' + (ui.dl ? " disabled" : "") + ' aria-label="Download ' + name.toLowerCase() + '">Download</button>') + '</div>';
+      };
+      h += '<h3>Use the natural voices without internet</h3>' + row("w", "Words and speaking questions") + row("l", "Listening recordings") + '<p class="note" id="dlStatus" role="status">' + (ui.dl ? "Saving…" : "Use Wi-Fi if you can. Recordings you play are also saved automatically.") + '</p>';
+      if (!sv) setTimeout(loadSavedAudio, 0);
+    }
     if (!TTS && "speechSynthesis" in window) {
       var evs = englishVoices();
-      h += '<label class="field">Voice<select data-ch="set_voice"><option value="">Automatic: clearest available' + (evs[0] ? " (" + esc(evs[0].name) + ")" : "") + '</option>' + evs.slice(0, 25).map(function (v) { return '<option value="' + esc(v.name) + '"' + (st.voiceName === v.name ? " selected" : "") + '>' + esc(v.name) + ' · ' + esc(v.lang) + (v.localService ? "" : " · online") + '</option>'; }).join("") + '</select></label>';
+      h += '<details><summary class="textbtn">Phone voice settings</summary><label class="field">Phone voice<select data-ch="set_voice"><option value="">Automatic: clearest available' + (evs[0] ? " (" + esc(evs[0].name) + ")" : "") + '</option>' + evs.slice(0, 25).map(function (v) { return '<option value="' + esc(v.name) + '"' + (st.voiceName === v.name ? " selected" : "") + '>' + esc(v.name) + ' · ' + esc(v.lang) + (v.localService ? "" : " · online") + '</option>'; }).join("") + '</select></label>';
+      h += '<p class="note"><b>To get a clearer phone voice:</b></p><p class="note"><b>Android:</b> Settings → Accessibility (or System → Languages) → Text-to-speech output → Speech Services by Google → ⚙ → Install voice data → English (United Kingdom) → pick a voice and download it. Then choose it above.</p><p class="note"><b>iPhone/iPad:</b> Settings → Accessibility → Spoken Content → Voices → English → download an “Enhanced” or “Premium” voice (e.g. Serena or Daniel).</p><p class="note"><b>Windows/Chrome desktop:</b> voices marked “Online (Natural)” or “Google UK English” are the clearest when you have internet.</p></details>';
     }
-    h += '<label class="field">Speaking speed<select data-ch="set_rate">' + [[0.8, "Slow"], [0.9, "A little slow"], [0.95, "Clear (default)"], [1, "Normal"], [1.1, "Fast (test speed)"]].map(function (o) { return '<option value="' + o[0] + '"' + ((+st.voiceRate || 0.95) === o[0] ? " selected" : "") + '>' + o[1] + '</option>'; }).join("") + '</select></label></div>';
-    h += '<button class="btn ghost" data-act="testVoice">▶ Test the voice</button>';
-    if (!TTS) h += '<details><summary class="textbtn">Get a clearer voice on your phone</summary><p class="note"><b>Android:</b> Settings → Accessibility (or System → Languages) → Text-to-speech output → Speech Services by Google → ⚙ → Install voice data → English (United Kingdom) → pick a voice and download it. Then choose it above.</p><p class="note"><b>iPhone/iPad:</b> Settings → Accessibility → Spoken Content → Voices → English → download an “Enhanced” or “Premium” voice (e.g. Serena or Daniel).</p><p class="note"><b>Windows/Chrome desktop:</b> voices marked “Online (Natural)” or “Google UK English” are the clearest when you have internet.</p></details>';
     h += '</section>';
 
     // AI settings (installed app only)
@@ -2000,6 +2023,12 @@
         if (!ids.length) { toast("No difficult words yet. Words you forget twice will collect here."); return; }
         return startSession(shuffle(ids));
       }
+    },
+    downloadAudio: function (el) {
+      var k = el.getAttribute("data-k"); if (ui.dl) return;
+      ui.dl = { k: k, n: 0, all: 0 }; render();
+      V.download(k, function (n, all) { ui.dl.n = n; ui.dl.all = all; var s = $("dlStatus"); if (s) s.textContent = "Saving " + n + " of " + all + "…"; })
+        .then(function (r) { ui.dl = null; toast(r.bad ? r.bad + " recordings were not saved. Try again." : "Saved. They now play without internet."); loadSavedAudio(); }, function () { ui.dl = null; toast("The download stopped. Check your internet, then try again."); loadSavedAudio(); });
     },
     testVoice: function () { say("Hello. This is how your listening practice will sound. The meeting has been moved to the fourteenth of March."); },
     sessSize: function (el) { setSettings({ session: +el.getAttribute("data-v") }); render(); },
@@ -2222,8 +2251,8 @@
     sPart: function (el) { var sp = ui.speak; sp.part = +el.getAttribute("data-n"); sp.phase = "idle"; sp.secs = 0; tSet("speak", sp.part === 2 ? 60 : 0, sp.part === 2 ? "down" : "up"); render(); },
     nextCue: function () { var sp = ui.speak; resetRec(); sp.text = ""; sp.check = []; saveDrafts(); sp.idx++; sp.phase = "idle"; sp.notes = ""; sp.result = null; sp.savedId = null; tSet("speak", sp.part === 2 ? 60 : 0, sp.part === 2 ? "down" : "up"); render(); },
     nextP1: function () { var sp = ui.speak; resetRec(); sp.text = ""; sp.check = []; saveDrafts(); sp.p1++; sp.result = null; sp.savedId = null; render(); },
-    sayQs: function () { var p = D.PART1[ui.speak.p1 % D.PART1.length]; say(p.qs.join(" ... ")); },
-    sayP3: function () { var c = D.PART2[ui.speak.idx % D.PART2.length]; say(c.p3.join(" ... ")); },
+    sayQs: function () { var p = D.PART1[ui.speak.p1 % D.PART1.length]; say(p.qs.join(" ")); },
+    sayP3: function () { var c = D.PART2[ui.speak.idx % D.PART2.length]; say(c.p3.join(" ")); },
     startPrep: function () {
       var sp0 = ui.speak;
       if (sp0.phase === "done" && (sp0.text || "").trim() && !sp0.savedId && !sp0.retryOk) { ui.confirm = { key: "retryTalk", run: function () { sp0.retryOk = true; ACT.startPrep(); } }; render(); return; }
@@ -2375,6 +2404,12 @@
         else { p.audioFail = true; p.script = true; toast("The audio couldn’t play on this device, so the transcript is shown instead."); }
         if (ui.tab === "practice") softRender();
       };
+      var rec = V && V.section(lines);
+      if (rec) {
+        stopSay(); var myPlay = sayRun;
+        V.playSection(rec, { rate: speechRate(1) / 0.95 }).then(function (ended) { if (myPlay === sayRun) done(ended); }, function () { if (myPlay === sayRun && p.playing) speakLines(); });
+      } else speakLines();
+      function speakLines() {
       if (TTS) {
         TTS.speak(lines.slice(0, 100).map(function (l) { return { text: String(l.text).slice(0, 1900), voice: voices[speakers.indexOf(l.speaker) % 4], language: "en-GB" }; })).then(done, function (e) {
           done(); if (e && e.code === "not_granted") { ttsOff = true; render(); } else if (e && e.code !== "stopped") toast("Audio stopped early.");
@@ -2387,6 +2422,7 @@
           var l = lines[i++];
           sayFallback(l.text, 1, speakers.indexOf(l.speaker) % 4).then(function () { setTimeout(nextLine, 250); });
         })();
+      }
       }
     },
     openDrill: function (el) {
@@ -2834,7 +2870,7 @@
   window.addEventListener("offline", function () { softRender(); });
   loadLocal();
   if (!window.claude) migrateSettings();
-  window.IELTSApp = { settings: settings, setSettings: function (p) { setSettings(p); render(); }, isWelcome: function () { return ui.tab === "today" && needsWelcome(); }, hasAI: function () { return !!AI; } };
+  window.IELTSApp = { settings: settings, setSettings: function (p) { setSettings(p); render(); }, pickVoice: pickVoice, isWelcome: function () { return ui.tab === "today" && needsWelcome(); }, hasAI: function () { return !!AI; } };
   route();
 
   (async function connect() {

@@ -723,9 +723,34 @@ return (line.speaker ? line.speaker + ": " : "") + (line.text || line.line || ""
 }
 return "";
 }
+function partRecording() {
+var part = getParts(state.listeningTest || {})[state.activePartIdx];
+var lines = part && part.lines;
+return window.IELTSVoice && Array.isArray(lines) ? window.IELTSVoice.section(lines) : null;
+}
+// What the phone voice should say: only the words, never the speaker's name.
+function partSpokenLines(part) {
+var src = part && (part.lines || part.dialogue || (Array.isArray(part.script) ? part.script : null));
+var out = [], who = [];
+if (Array.isArray(src)) {
+src.forEach(function (line) {
+var text = typeof line === "string" ? line : (line.text || line.line || "");
+var sp = (line && line.speaker) || "";
+if (who.indexOf(sp) === -1) who.push(sp);
+splitSentences(text).forEach(function (s) { out.push({ text: s, who: who.indexOf(sp) }); });
+});
+} else splitSentences(getPartScriptText(part)).forEach(function (s) { out.push({ text: s, who: 0 }); });
+return out;
+}
+function splitSentences(text) {
+return String(text || "").replace(/\s+/g, " ").replace(/([.!?])\s+(?=[A-Z"'0-9])/g, "$1\u0002").split("\u0002").map(function (s) { return s.trim(); }).filter(Boolean);
+}
 function stopTts() {
 state.ttsPlaying = false;
 state.ttsPaused = false;
+state.recPos = 0;
+state.recording = false;
+if (window.IELTSVoice) window.IELTSVoice.stop();
 if (window.speechSynthesis) {
 try { window.speechSynthesis.cancel(); } catch (e) {  }
 }
@@ -738,9 +763,9 @@ state.ttsPlaying = false;
 updateAudioStatusUi();
 return;
 }
-var text = state.ttsSentences[state.ttsIdx];
-var utter = new SpeechSynthesisUtterance(text);
-var voice = selectBestEnglishVoice();
+var item = state.ttsSentences[state.ttsIdx];
+var utter = new SpeechSynthesisUtterance(item.text);
+var voice = (window.IELTSApp && window.IELTSApp.pickVoice && window.IELTSApp.pickVoice(item.who)) || selectBestEnglishVoice();
 if (voice) utter.voice = voice;
 utter.lang = (voice && voice.lang) || "en-GB";
 utter.rate = state.ttsRate || 1.0;
@@ -759,15 +784,51 @@ window.speechSynthesis.speak(utter);
 updateAudioStatusUi();
 }
 function playSectionAudio(restart) {
+var rec = partRecording();
+if (rec) { playRecording(rec, restart); return; }
+playDeviceVoice(restart);
+}
+function playRecording(rec, restart) {
+if (state.ttsPaused && state.recording && !restart) {
+state.ttsPaused = false;
+state.ttsPlaying = true;
+window.IELTSVoice.rate(state.ttsRate || 1);
+window.IELTSVoice.resume();
+updateAudioStatusUi();
+return;
+}
+if (state.ttsPlaying && state.recording && !restart) { window.IELTSVoice.rate(state.ttsRate || 1); return; }
+state.ttsPlaying = true;
+state.ttsPaused = false;
+state.recording = true;
+state.recPos = 0;
+state.recDur = rec.dur;
+state.recLoading = true;
+updateAudioStatusUi();
+var token = state.recToken = (state.recToken || 0) + 1;
+window.IELTSVoice.playSection(rec, {
+rate: state.ttsRate || 1,
+onTime: function (now) { if (token !== state.recToken) return; state.recLoading = false; state.recPos = now; updateAudioStatusUi(); }
+}).then(function (ended) {
+if (token !== state.recToken || !ended) return;
+state.ttsPlaying = false;
+state.recording = false;
+state.recPos = 0;
+updateAudioStatusUi();
+}, function () {
+if (token !== state.recToken || !state.ttsPlaying) return;
+state.recording = false;
+state.ttsPlaying = false;
+playDeviceVoice(true);
+});
+}
+function playDeviceVoice(restart) {
 if (!window.speechSynthesis) {
 state.showTranscript = true;
 renderScreen();
 return;
 }
-var parts = getParts(state.listeningTest);
-var part = parts[state.activePartIdx];
-var script = getPartScriptText(part);
-if (!script.trim()) return;
+var part = getParts(state.listeningTest)[state.activePartIdx];
 if (state.ttsPaused && !restart) {
 state.ttsPaused = false;
 state.ttsPlaying = true;
@@ -775,38 +836,43 @@ window.speechSynthesis.resume();
 updateAudioStatusUi();
 return;
 }
+var sentences = partSpokenLines(part);
+if (!sentences.length) return;
 window.speechSynthesis.cancel();
-var sentences = script
-.replace(/\n+/g, ". ")
-.split(/(?<=[.!?])\s+/)
-.map(function (s) { return s.trim(); })
-.filter(Boolean);
-state.ttsSentences = sentences.length ? sentences : [script];
+state.ttsSentences = sentences;
 if (restart || state.ttsIdx >= state.ttsSentences.length) state.ttsIdx = 0;
 state.ttsPlaying = true;
 state.ttsPaused = false;
 speakNextSentence();
 }
 function pauseSectionAudio() {
-if (!window.speechSynthesis || !state.ttsPlaying) return;
+if (!state.ttsPlaying || state.ttsPaused) return;
+if (state.recording) window.IELTSVoice.pause();
+else if (window.speechSynthesis) window.speechSynthesis.pause();
+else return;
 state.ttsPaused = true;
-window.speechSynthesis.pause();
 updateAudioStatusUi();
+}
+function clock(sec) {
+sec = Math.max(0, Math.floor(sec || 0));
+return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
 }
 function updateAudioStatusUi() {
 var el = document.querySelector("#cdMockOverlay .cd-audio-status");
 if (!el) return;
-if (!window.speechSynthesis) {
-el.textContent = "This browser cannot read aloud. Press Show text and read the recording.";
-return;
-}
-if (state.ttsPlaying && !state.ttsPaused) {
-el.textContent = "Playing sentence " + Math.min(state.ttsIdx + 1, state.ttsSentences.length) + " / " + state.ttsSentences.length + " (" + state.ttsRate.toFixed(2).replace(/\.00$/, "") + "x)";
+var text;
+if (state.recording && state.ttsPlaying) {
+text = state.recLoading ? "Loading the recording…" : (state.ttsPaused ? "Paused at " : "Playing ") + clock(state.recPos) + " of " + clock(state.recDur);
+} else if (!window.speechSynthesis && !partRecording()) {
+text = "This browser cannot read aloud. Press Show text and read the recording.";
+} else if (state.ttsPlaying && !state.ttsPaused) {
+text = "Playing sentence " + Math.min(state.ttsIdx + 1, state.ttsSentences.length) + " of " + state.ttsSentences.length;
 } else if (state.ttsPaused) {
-el.textContent = "Paused (" + Math.min(state.ttsIdx + 1, state.ttsSentences.length) + " / " + state.ttsSentences.length + ")";
+text = "Paused at sentence " + Math.min(state.ttsIdx + 1, state.ttsSentences.length) + " of " + state.ttsSentences.length;
 } else {
-el.textContent = "Press Play to hear this section.";
+text = "Press Play to hear this section.";
 }
+if (el.textContent !== text) el.textContent = text;
 }
 function stopTimer() {
 if (state.timerId) {
@@ -2142,7 +2208,7 @@ if (pick === "task1") { state.selectedTask1Idx = Number(el.value); return; }
 if (pick === "task2") { state.selectedTask2Idx = Number(el.value); return; }
 if (el.getAttribute("data-cd-audio") === "rate") {
 state.ttsRate = Number(el.value) || 1.0;
-if (state.ttsPlaying) playSectionAudio(false);
+if (state.ttsPlaying) { if (state.recording) window.IELTSVoice.rate(state.ttsRate); else if (!state.ttsPaused) playSectionAudio(false); }
 return;
 }
 var ov = el.getAttribute("data-cd-override");

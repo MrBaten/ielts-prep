@@ -14,4 +14,6 @@ Completed full mock exams are also added to *Progress → Band progress* and use
 
 **Offline:** everything else keeps working, including drills you generated earlier (they are saved automatically).
 
+Listening exercises, flashcard words and speaking questions use recorded natural voices (see [audio/README.md](audio/README.md)). They play online, are saved as you use them, and can be downloaded for offline use in *Settings → Voice*.
+
 This is an independent study tool. It is not connected to or approved by the owners of IELTS, and every band score it shows is an estimate.

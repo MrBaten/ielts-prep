@@ -623,6 +623,7 @@ ov.querySelector('#exTtsToggle').addEventListener('click', (e) => {
 this.ttsEnabled = !this.ttsEnabled;
 e.currentTarget.textContent = this.ttsEnabled ? '🔊 On' : '🔇 Off';
 e.currentTarget.setAttribute('aria-pressed', String(this.ttsEnabled));
+if (!this.ttsEnabled && window.IELTSVoice) window.IELTSVoice.stop();
 if (!this.ttsEnabled && 'speechSynthesis' in window) window.speechSynthesis.cancel();
 });
 this.onKeydown = (e) => this.handleKey(e);
@@ -715,6 +716,7 @@ if (this.speakingTickId) { clearInterval(this.speakingTickId); this.speakingTick
 stopSpeech() {
 this.speechToken = (this.speechToken || 0) + 1;
 clearTimeout(this.speechWatchdog);
+if (window.IELTSVoice) window.IELTSVoice.stop();
 if ('speechSynthesis' in window) { try { window.speechSynthesis.cancel(); } catch (_) {} }
 this.setWaveActive(false);
 }
@@ -733,11 +735,23 @@ if (finished || this.closed || token !== this.speechToken) return;
 finished = true; clearTimeout(this.speechWatchdog); this.setWaveActive(false);
 if (typeof onEnd === 'function') onEnd();
 };
-if (!this.ttsEnabled || !('speechSynthesis' in window)) { done(); return; }
+if (!this.ttsEnabled) { done(); return; }
+const rec = window.IELTSVoice;
+if (rec && rec.has(text)) {
+if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+this.setWaveActive(true);
+this.speechWatchdog = setTimeout(done, 9000 + text.length * 110);
+rec.speak(text).then((ended) => { if (ended) done(); }, () => { if (!finished && token === this.speechToken && !this.closed) { clearTimeout(this.speechWatchdog); this.speakDevice(text, token, done); } });
+return;
+}
+this.speakDevice(text, token, done);
+}
+speakDevice(text, token, done) {
+if (!('speechSynthesis' in window)) { done(); return; }
 try {
 window.speechSynthesis.cancel();
 const u = new SpeechSynthesisUtterance(text);
-const voice = pickBestEnglishVoice();
+const voice = (window.IELTSApp && window.IELTSApp.pickVoice && window.IELTSApp.pickVoice(0)) || pickBestEnglishVoice();
 if (voice) u.voice = voice;
 u.lang = (voice && voice.lang) || 'en-GB'; u.rate = 0.96; u.pitch = 1.0;
 u.onstart = () => { if (token !== this.speechToken) return; this.setWaveActive(true); clearTimeout(this.speechWatchdog); this.speechWatchdog = setTimeout(done, 4000 + text.length * 100); };
@@ -860,7 +874,7 @@ const item = this.p1Questions[this.p1Idx];
 const stage = this.overlay.querySelector('#exStage');
 stage.innerHTML = `<div class="ex-part-wrap"><div class="ex-examiner-box"><div class="ex-avatar" aria-hidden="true">EX</div><div class="ex-examiner-meta"><strong tabindex="-1" data-focus>Part 1: Questions about you</strong><span>Topic: ${escHtml(item.topic)} · Question ${this.p1Idx + 1} of ${this.p1Questions.length}</span></div><div class="ex-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div></div><div class="ex-question-card"><div class="ex-q-label">Question</div><p class="ex-q-text">${escHtml(item.question)}</p><button type="button" class="ex-btn-ghost" id="exRepeatBtn">🔊 Repeat question</button></div><div class="ex-rec-bar"><span class="ex-rec-dot ${this.isRecording ? 'recording' : ''}" aria-hidden="true"></span><span id="exRecStatus" role="status">${escHtml(this.recStatusText())}</span></div><div class="ex-transcript-box"><div class="ex-tr-label">Live text (${this.srSupported ? 'uses your browser’s speech service, which may send audio online' : 'not available in this browser'})</div><div id="exLiveTranscript" class="ex-tr-text">${escHtml(this.transcripts.p1 || (this.micDenied ? 'No live text without a microphone.' : 'Your words appear here as you speak.'))}</div></div><div class="ex-controls"><button type="button" class="ex-btn-primary" id="exNextP1">${this.p1Idx < this.p1Questions.length - 1 ? 'Next question →' : 'Go to Part 2 →'}</button></div></div>`;
 const beginP1 = () => { if (!this.isRecording && !this.micDenied) this.startRecordingFor('p1'); };
-const spokenText = isFirst ? `Good morning. My name is Dr. Bennett and I will be your practice examiner today. Let's start Part 1 with a few questions about ${item.topic}. ${item.question}` : item.question;
+const spokenText = isFirst ? `Good morning. My name is Dr. Bennett and I will be your practice examiner today. Let's start Part 1 with a few questions about you. ${item.question}` : item.question;
 this.focusStage();
 this.speak(spokenText, beginP1);
 stage.querySelector('#exRepeatBtn').addEventListener('click', () => this.speak(item.question, beginP1));
@@ -914,7 +928,7 @@ renderPart3Question(isFirst) {
 const q = this.p3Questions[this.p3Idx];
 const stage = this.overlay.querySelector('#exStage');
 stage.innerHTML = `<div class="ex-part-wrap"><div class="ex-examiner-box"><div class="ex-avatar" aria-hidden="true">EX</div><div class="ex-examiner-meta"><strong tabindex="-1" data-focus>Part 3: Discussion</strong><span>About: ${escHtml(this.p2Card.title)} · Question ${this.p3Idx + 1} of ${this.p3Questions.length}</span></div><div class="ex-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div></div><div class="ex-question-card"><div class="ex-q-label">Question</div><p class="ex-q-text" id="exP3Text">${escHtml(q)}</p><div class="ex-q-actions"><button type="button" class="ex-btn-ghost" id="exRepeatP3">🔊 Repeat question</button><button type="button" class="ex-btn-ghost" id="exProbeBtn">💬 Ask me a follow-up</button></div></div><div class="ex-rec-bar"><span class="ex-rec-dot ${this.isRecording ? 'recording' : ''}" aria-hidden="true"></span><span id="exRecStatus" role="status">${escHtml(this.recStatusText())}</span></div><div class="ex-transcript-box"><div class="ex-tr-label">Live text (${this.srSupported ? 'uses your browser’s speech service, which may send audio online' : 'not available in this browser'})</div><div id="exLiveTranscript" class="ex-tr-text">${escHtml(this.transcripts.p3 || (this.micDenied ? 'No live text without a microphone.' : 'Give longer answers with reasons and examples.'))}</div></div><div class="ex-controls"><button type="button" class="ex-btn-primary" id="exNextP3">${this.p3Idx < this.p3Questions.length - 1 ? 'Next question →' : 'Finish and see result →'}</button></div></div>`;
-const spoken = isFirst ? `We have been talking about ${this.p2Card.title}. I would now like to ask you some more general questions related to this. ${q}` : q;
+const spoken = isFirst ? `We have been talking about the topic in Part 2. I would now like to ask you some more general questions related to this. ${q}` : q;
 const beginP3 = () => { if (!this.isRecording && !this.micDenied) this.startRecordingFor('p3'); };
 this.focusStage();
 this.speak(spoken, beginP3);
