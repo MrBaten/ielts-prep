@@ -3,9 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>IELTS Prep Tracker</title>
+<title>IELTS Prep Tracker: free IELTS practice that works offline</title>
+<meta name="description" content="Free IELTS Academic practice on your phone: a daily plan, flashcards with Bangla meanings, Reading, Listening, Writing and Speaking practice, and mock exams. Works offline, no account needed.">
+<link rel="canonical" href="https://mrbaten.github.io/ielts-prep/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://mrbaten.github.io/ielts-prep/">
+<meta property="og:title" content="IELTS Prep Tracker: free practice that works offline">
+<meta property="og:description" content="A daily plan, flashcards with Bangla meanings, all four skills and mock exams. Free, no account needed.">
+<meta property="og:image" content="https://mrbaten.github.io/ielts-prep/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#1b7a53">
+<link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="style.css">
@@ -16,12 +27,12 @@
   <header class="top">
     <div>
       <h1>IELTS Prep Tracker</h1>
-      <p class="sub" id="phaseLine">Academic module</p>
+      <p class="sub" id="phaseLine">IELTS Academic</p>
     </div>
-    <div class="chips" style="justify-content:flex-end">
-      <span class="chip" id="countdown">Exam countdown</span>
-      <span class="chip quiet" id="targetChip">Target 6.5</span>
-    </div>
+    <nav class="topnav" aria-label="Help and settings">
+      <a class="iconbtn" id="helpLink" href="#help" aria-label="How it works"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.1-2.5 3.7"/><path d="M12 17h.01"/></svg></a>
+      <a class="iconbtn" id="settingsLink" href="#settings" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></a>
+    </nav>
   </header>
   <div id="view"><p class="note center" style="padding:40px 0">Loading your study plan…</p></div>
   <p class="sync" id="sync">Saved on this device</p>
@@ -37,6 +48,7 @@
     <a href="#progress" data-tab="progress"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/></svg>Progress</a>
   </div>
 </nav>
+<noscript><p style="padding:24px;text-align:center">This app needs JavaScript. Turn it on in your browser settings, then reload the page.</p></noscript>
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script src="data.js"></script>

@@ -556,3 +556,63 @@ summary .cefr + .lvl { margin-left: 6px; }
   .flipcard { min-height: min(410px, 52vh); }
   .face .word { font-size: clamp(28px, 8vw, 36px); }
 }
+
+/* v6: public version. Header links, exam strip, welcome, help */
+#view { display: grid; gap: 14px; min-width: 0; }
+#view > .ap-card, #view > .card { margin-bottom: 0; }
+.topnav { display: flex; gap: 8px; flex: none; }
+.iconbtn { width: 42px; height: 42px; color: var(--ink); }
+.topnav .iconbtn { border-radius: 999px; }
+.topnav .iconbtn[aria-current="page"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.top .sub { font-size: 14px; }
+.bn { font-family: "Noto Sans Bengali", "Hind Siliguri", "SolaimanLipi", "Nirmala UI", "Bangla Sangam MN", "Kohinoor Bangla", Vrinda, var(--font-body); line-height: 1.6; }
+.examstrip { display: flex; align-items: center; gap: 12px; padding: 2px 2px 4px; }
+.examstrip b { display: block; font-family: var(--font-display); font-weight: 600; font-size: 24px; line-height: 1.2; color: var(--accent); font-variant-numeric: tabular-nums; }
+.examstrip span { color: var(--muted); font-size: 14px; }
+.fieldlabel { font-size: 14px; font-weight: 600; }
+.btn { min-height: 44px; }
+.btn.small { min-height: 40px; }
+.textbtn { min-height: 40px; }
+.seg button { min-height: 44px; align-content: center; }
+.seg button span { font-size: 12px; }
+.task { min-height: 48px; }
+input[type=text], input[type=number], input[type=date], input[type=password], input:not([type]), select { min-height: 44px; font-size: 16px; }
+textarea { font-size: 16px; }
+.guide { border-color: var(--accent); }
+.guide .bn, .welcome .bn { background: none; padding: 0; border-radius: 0; color: var(--muted); font-size: 15px; }
+.guide { gap: 8px; }
+.welcome { gap: 20px; padding: 20px 16px; }
+.welcome h2 { font-size: 25px; margin-bottom: 6px; }
+.welcome fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 10px; min-width: 0; }
+.welcome legend { padding: 0; margin-bottom: 8px; font-weight: 700; font-size: 16.5px; }
+.welcome legend .bn { display: block; font-weight: 500; }
+.welcome input[type=date]:disabled { opacity: .45; }
+.bandpick { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.bandpick button { min-height: 48px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-weight: 700; font-variant-numeric: tabular-nums; padding: 0; }
+.bandpick button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.formerror { color: var(--bad); font-weight: 600; font-size: 14.5px; }
+body.welcoming .tabbar, body.welcoming #settingsLink, body.welcoming #sync { display: none; }
+body.welcoming .wrap { padding-bottom: 32px; }
+.langseg { grid-auto-columns: minmax(74px, 1fr); }
+.helplist { display: grid; }
+.helplist a { display: grid; gap: 2px; padding: 12px 0; border-top: 1px solid var(--line); color: inherit; text-decoration: none; }
+.helplist a b { color: var(--accent); }
+.helplist a:hover b { text-decoration: underline; }
+.faq details { border-top: 1px solid var(--line); }
+.faq summary { padding: 12px 0; font-weight: 600; cursor: pointer; min-height: 44px; }
+.faq p { padding-bottom: 14px; color: var(--muted); }
+.ap-details > summary { cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 40px; list-style: none; color: var(--muted); font-size: 14px; }
+.ap-details > summary::-webkit-details-marker { display: none; }
+.today-more > summary, .history-details > summary { min-height: 40px; font-size: 14px; }
+.history-details { border-top: 0; padding-top: 0; }
+.note a { color: var(--accent); }
+@media (max-width: 380px) { .welcome .seg button { font-size: 13.5px; } .task { gap: 9px; padding: 10px; } }
+@media (min-width: 1000px) { body.welcoming .wrap { max-width: 620px; padding-left: 24px; padding-right: 24px; } }
+.card > .textbtn { justify-self: start; }
+#view > #cdMockPracticeBtn, #view > [data-ap-widget], #view > #wsExaminerCard { margin: 0 !important; }
+.choice input { width: 20px; height: 20px; }
+.readgrid { padding-bottom: 72px; }
+#rQuestions label, #rQuestions input, #rQuestions select { scroll-margin-top: 72px; scroll-margin-bottom: 96px; }
+@media (max-width: 380px) { .examstrip b { font-size: 21px; } }
+@media (max-width: 999px) { #sessControls .rate { position: sticky; bottom: calc(66px + env(safe-area-inset-bottom)); z-index: 4; background: var(--bg); padding: 6px 0; scroll-margin-bottom: 84px; } }
+.ap-btn.ap-btn-warn, .ap-btn.ap-btn-good { color: var(--accent-ink) !important; }

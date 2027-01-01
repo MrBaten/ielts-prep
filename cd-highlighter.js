@@ -31,13 +31,13 @@ style.textContent = [
 ".hl-toolbar-title{font-weight:700;display:inline-flex;align-items:center;gap:5px;color:var(--ink,#0f172a);}",
 ".hl-count{font-size:12px;color:var(--muted,#64748b);background:var(--surface,#ffffff);border:1px solid var(--line,#e2e8f0);padding:2px 8px;border-radius:999px;}",
 ".hl-toolbar-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}",
-".hl-btn{appearance:none;border:1px solid var(--line,#e2e8f0);background:var(--surface,#ffffff);color:var(--ink,#0f172a);border-radius:8px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;line-height:1.4;transition:background .15s,border-color .15s;}",
+".hl-btn{min-height:40px;appearance:none;border:1px solid var(--line,#e2e8f0);background:var(--surface,#ffffff);color:var(--ink,#0f172a);border-radius:8px;padding:6px 12px;font-size:13px;font-weight:600;cursor:pointer;line-height:1.4;transition:background .15s,border-color .15s;}",
 ".hl-btn:hover{border-color:var(--accent,#2563eb);background:var(--accent-soft,rgba(37,99,235,.08));}",
-".hl-btn.hl-btn-active{background:var(--accent,#2563eb);color:#ffffff;border-color:var(--accent,#2563eb);}",
+".hl-btn.hl-btn-active{background:var(--accent,#2563eb);color:var(--accent-ink,#ffffff);border-color:var(--accent,#2563eb);}",
 ".hl-btn.hl-btn-danger{color:var(--bad,#dc2626);}",
 ".hl-btn.hl-btn-danger:hover{border-color:var(--bad,#dc2626);background:rgba(220,38,38,.08);}",
-".hl-btn.hl-btn-primary{background:var(--accent,#2563eb);color:#ffffff;border-color:var(--accent,#2563eb);}",
-".hl-btn.hl-btn-primary:hover{filter:brightness(1.06);}",
+".hl-btn.hl-btn-primary{background:var(--accent,#2563eb);color:var(--accent-ink,#ffffff);border-color:var(--accent,#2563eb);}",
+".hl-btn.hl-btn-primary:hover{background:var(--accent,#2563eb);filter:brightness(1.06);}",
 ".hl-mark{color:#111827 !important;border-radius:3px;padding:0 1px;cursor:pointer;transition:box-shadow .15s,filter .15s;text-decoration:none;}",
 ".hl-mark[data-hl-color='yellow']{background:#fef08a;}",
 ".hl-mark[data-hl-color='green']{background:#bbf7d0;}",
@@ -46,16 +46,19 @@ style.textContent = [
 ".hl-mark.hl-has-note.hl-mark-end::after{content:' \\270E';font-size:.78em;font-weight:700;color:#1e293b;margin-left:2px;vertical-align:super;}",
 ".hl-mark.hl-pulse{animation:hlPulse 1.1s ease-out;}",
 "@keyframes hlPulse{0%{box-shadow:0 0 0 4px var(--accent,#2563eb);}100%{box-shadow:0 0 0 0 transparent;}}",
-".hl-popover{position:fixed;z-index:10050;background:var(--surface,#ffffff);color:var(--ink,#0f172a);border:1px solid var(--line,#e2e8f0);border-radius:10px;box-shadow:0 10px 28px rgba(15,23,42,.18);padding:8px;min-width:190px;max-width:300px;font-family:inherit;font-size:13px;}",
+".hl-popover{position:fixed;z-index:10050;background:var(--surface,#ffffff);color:var(--ink,#0f172a);border:1px solid var(--line,#e2e8f0);border-radius:10px;box-shadow:0 10px 28px rgba(15,23,42,.18);padding:8px;min-width:190px;max-width:min(300px,calc(100vw - 16px));font-family:inherit;font-size:13px;}",
 ".hl-pop-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}",
-".hl-swatch{width:24px;height:24px;border-radius:50%;border:2px solid rgba(15,23,42,.2);cursor:pointer;padding:0;transition:transform .12s,border-color .12s;}",
+".hl-swatch{width:40px;height:40px;flex:0 0 auto;border-radius:50%;border:2px solid rgba(15,23,42,.2);cursor:pointer;padding:0;transition:transform .12s,border-color .12s;}",
 ".hl-swatch:hover{transform:scale(1.12);border-color:#0f172a;}",
 ".hl-swatch.hl-swatch-active{border-color:#0f172a;box-shadow:0 0 0 2px var(--accent,#2563eb);}",
 ".hl-pop-sep{width:1px;height:18px;background:var(--line,#e2e8f0);margin:0 2px;}",
 ".hl-note-form{display:flex;flex-direction:column;gap:6px;margin-top:6px;}",
 ".hl-note-quote{font-size:11px;color:var(--muted,#64748b);border-left:3px solid var(--accent,#2563eb);padding-left:6px;max-height:40px;overflow:hidden;text-overflow:ellipsis;}",
-".hl-note-input{width:100%;min-height:68px;resize:vertical;padding:6px 8px;border:1px solid var(--line,#e2e8f0);border-radius:7px;background:var(--bg,#f8fafc);color:var(--ink,#0f172a);font-family:inherit;font-size:12.5px;box-sizing:border-box;}",
-".hl-note-input:focus{outline:none;border-color:var(--accent,#2563eb);}",
+".hl-note-input{width:100%;min-height:68px;resize:vertical;padding:6px 8px;border:1px solid var(--line,#e2e8f0);border-radius:7px;background:var(--bg,#f8fafc);color:var(--ink,#0f172a);font-family:inherit;font-size:16px;box-sizing:border-box;}",
+".hl-note-input:focus{border-color:var(--accent,#2563eb);}",
+".hl-hint{flex:1 0 100%;margin:0;font-size:12.5px;color:var(--muted,#64748b);}",
+".hl-drawer-quote{border:0;min-height:40px;font-family:inherit;text-align:left;line-height:1.5;}",
+".hl-btn:focus-visible,.hl-swatch:focus-visible,.hl-drawer-quote:focus-visible,.hl-note-input:focus-visible{outline:3px solid var(--accent,#2563eb);outline-offset:2px;}",
 ".hl-note-actions{display:flex;align-items:center;justify-content:space-between;gap:6px;}",
 ".hl-drawer{margin-bottom:12px;background:var(--surface,#ffffff);border:1px solid var(--line,#e2e8f0);border-radius:10px;padding:10px 12px;color:var(--ink,#0f172a);font-size:13px;}",
 ".hl-drawer[hidden]{display:none;}",
@@ -284,23 +287,24 @@ if (!toolbar || !toolbar.classList.contains("hl-toolbar")) {
 toolbar = document.createElement("div");
 toolbar.className = "hl-toolbar";
 toolbar.setAttribute("role", "region");
-toolbar.setAttribute("aria-label", "Highlighter and Margin Notes");
+toolbar.setAttribute("aria-label", "Highlighter and notes");
 toolbar.innerHTML =
 '<div class="hl-toolbar-left">' +
-'<span class="hl-toolbar-title">&#9998; Highlighter &amp; Notes</span>' +
-'<span class="hl-count">0 highlights</span>' +
+'<span class="hl-toolbar-title"><span aria-hidden="true">&#9998;</span> Highlighter</span>' +
+'<span class="hl-count" role="status">0 highlights</span>' +
 '</div>' +
 '<div class="hl-toolbar-actions">' +
-'<button type="button" class="hl-btn hl-drawer-toggle" aria-expanded="false">Notes Drawer</button>' +
-'<button type="button" class="hl-btn hl-btn-danger hl-clear-btn">Clear Highlights</button>' +
-'</div>';
+'<button type="button" class="hl-btn hl-drawer-toggle" aria-expanded="false">My notes</button>' +
+'<button type="button" class="hl-btn hl-btn-danger hl-clear-btn">Clear all</button>' +
+'</div>' +
+'<p class="hl-hint">Select words in the text, then pick a colour. On a phone, press and hold a word first.</p>';
 drawer = document.createElement("div");
 drawer.className = "hl-drawer";
 drawer.hidden = true;
 drawer.innerHTML =
 '<div class="hl-drawer-head">' +
-'<span>Passage Highlights &amp; Margin Notes</span>' +
-'<button type="button" class="hl-btn hl-drawer-close" aria-label="Close Notes Drawer">&times;</button>' +
+'<span>My highlights and notes</span>' +
+'<button type="button" class="hl-btn hl-drawer-close" aria-label="Close notes">&times;</button>' +
 '</div>' +
 '<div class="hl-drawer-body"></div>';
 parent.insertBefore(toolbar, passageEl);
@@ -322,6 +326,15 @@ toolbar.querySelector(".hl-clear-btn").addEventListener("click", function () {
 var curKey = passageEl.getAttribute("data-hl-active-key") || getPassageKey(passageEl);
 var items = getHighlightsFor(curKey);
 if (!items.length) return;
+var btn = this;
+if (!btn.getAttribute("data-armed")) {
+btn.setAttribute("data-armed", "1");
+btn.textContent = "Tap again to clear";
+setTimeout(function () { btn.removeAttribute("data-armed"); btn.textContent = "Clear all"; }, 4000);
+return;
+}
+btn.removeAttribute("data-armed");
+btn.textContent = "Clear all";
 closePopover();
 isRestoring = true;
 unwrapAllHighlights(passageEl);
@@ -376,7 +389,7 @@ if (!body) return;
 var key = passageEl.getAttribute("data-hl-active-key") || getPassageKey(passageEl);
 var items = getHighlightsFor(key);
 if (!items.length) {
-body.innerHTML = '<p class="hl-drawer-empty">Select any text in the passage to highlight or add a margin note.</p>';
+body.innerHTML = '<p class="hl-drawer-empty">Nothing yet. Select words in the text to highlight them or add a note.</p>';
 return;
 }
 var html = '<ul class="hl-drawer-list">';
@@ -386,12 +399,12 @@ var col = COLORS[it.color] ? COLORS[it.color].hex : COLORS.yellow.hex;
 var quote = it.text.length > 120 ? it.text.slice(0, 117) + "..." : it.text;
 html +=
 '<li class="hl-drawer-item" data-hl-item="' + escapeHtml(it.id) + '">' +
-'<div><span class="hl-drawer-quote" style="background:' + col + '" data-hl-jump="' + escapeHtml(it.id) + '">&ldquo;' + escapeHtml(quote) + '&rdquo;</span></div>' +
+'<div><button type="button" class="hl-drawer-quote" style="background:' + col + '" data-hl-jump="' + escapeHtml(it.id) + '" title="Show in the text">&ldquo;' + escapeHtml(quote) + '&rdquo;</button></div>' +
 (it.note && it.note.trim()
 ? '<div class="hl-drawer-note">' + escapeHtml(it.note.trim()) + '</div>'
-: '<div class="hl-drawer-empty" style="margin:0;">No margin note yet.</div>') +
+: '<div class="hl-drawer-empty" style="margin:0;">No note yet.</div>') +
 '<div class="hl-drawer-meta">' +
-'<button type="button" class="hl-btn hl-drawer-edit" data-hl-id="' + escapeHtml(it.id) + '">' + (it.note ? "Edit Note" : "Add Note") + '</button>' +
+'<button type="button" class="hl-btn hl-drawer-edit" data-hl-id="' + escapeHtml(it.id) + '">' + (it.note ? "Edit note" : "Add note") + '</button>' +
 '<button type="button" class="hl-btn hl-btn-danger hl-drawer-del" data-hl-id="' + escapeHtml(it.id) + '">Remove</button>' +
 '</div>' +
 '</li>';
@@ -445,7 +458,9 @@ var vw = window.innerWidth;
 var vh = window.innerHeight;
 var left = rect.left + rect.width / 2 - pw / 2;
 left = Math.max(8, Math.min(left, vw - pw - 8));
-var top = rect.top - ph - 10;
+var touch = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+var top = touch ? rect.bottom + 28 : rect.top - ph - 10;
+if (touch && top + ph > vh - 8) top = rect.top - ph - 10;
 if (top < 8) {
 top = rect.bottom + 10;
 }
@@ -486,7 +501,7 @@ row.appendChild(sep);
 var noteBtn = document.createElement("button");
 noteBtn.type = "button";
 noteBtn.className = "hl-btn hl-btn-primary";
-noteBtn.textContent = "+ Add Note";
+noteBtn.textContent = "+ Add note";
 noteBtn.addEventListener("mousedown", function (e) { e.preventDefault(); });
 noteBtn.addEventListener("click", function () {
 applyNewHighlight(passageEl, activeSelectionRange, "yellow", true);
@@ -547,7 +562,7 @@ activeInspectPassage = passageEl;
 var pop = document.createElement("div");
 pop.className = "hl-popover";
 pop.setAttribute("role", "dialog");
-pop.setAttribute("aria-label", "Highlight options and margin note");
+pop.setAttribute("aria-label", "Highlight colour and note");
 var topRow = document.createElement("div");
 topRow.className = "hl-pop-row";
 COLOR_KEYS.forEach(function (ck) {
@@ -556,14 +571,16 @@ sw.type = "button";
 sw.className = "hl-swatch" + (entry.color === ck ? " hl-swatch-active" : "");
 sw.style.background = COLORS[ck].hex;
 sw.title = "Change to " + COLORS[ck].label;
-sw.setAttribute("aria-label", "Change color to " + COLORS[ck].label);
+sw.setAttribute("aria-label", "Change colour to " + COLORS[ck].label);
+sw.setAttribute("aria-pressed", entry.color === ck ? "true" : "false");
 sw.addEventListener("click", function () {
 entry.color = ck;
 setHighlightsFor(key, items);
 updateMarkAppearance(passageEl, entry);
 syncToolbarAndDrawer(passageEl);
-topRow.querySelectorAll(".hl-swatch").forEach(function (b) { b.classList.remove("hl-swatch-active"); });
+topRow.querySelectorAll(".hl-swatch").forEach(function (b) { b.classList.remove("hl-swatch-active"); b.setAttribute("aria-pressed", "false"); });
 sw.classList.add("hl-swatch-active");
+sw.setAttribute("aria-pressed", "true");
 });
 topRow.appendChild(sw);
 });
@@ -583,7 +600,8 @@ quoteEl.className = "hl-note-quote";
 quoteEl.textContent = entry.text.length > 90 ? entry.text.slice(0, 87) + "..." : entry.text;
 var textarea = document.createElement("textarea");
 textarea.className = "hl-note-input";
-textarea.placeholder = "Add a margin note for this highlight...";
+textarea.placeholder = "Write a note about these words";
+textarea.setAttribute("aria-label", "Your note");
 textarea.value = entry.note || "";
 var actions = document.createElement("div");
 actions.className = "hl-note-actions";
@@ -595,7 +613,7 @@ cancelBtn.addEventListener("click", closePopover);
 var saveBtn = document.createElement("button");
 saveBtn.type = "button";
 saveBtn.className = "hl-btn hl-btn-primary";
-saveBtn.textContent = "Save Note";
+saveBtn.textContent = "Save note";
 saveBtn.addEventListener("click", function () {
 entry.note = textarea.value.trim();
 setHighlightsFor(key, items);
@@ -687,6 +705,7 @@ if (activePopover && activePopover.contains(e.target)) return;
 handleSelectionEnd();
 });
 document.addEventListener("click", function (e) {
+if (e.target && e.target.isConnected === false) return;
 if (activePopover && activePopover.contains(e.target)) return;
 var mark = e.target && e.target.closest ? e.target.closest("mark.hl-mark") : null;
 if (mark) {
@@ -711,6 +730,12 @@ document.addEventListener("keydown", function (e) {
 if (e.key === "Escape" && activePopover) {
 closePopover();
 }
+});
+var touchSelectTimer = null;
+document.addEventListener("selectionchange", function () {
+if (!window.matchMedia || !window.matchMedia("(pointer: coarse)").matches) return;
+clearTimeout(touchSelectTimer);
+touchSelectTimer = setTimeout(handleSelectionEnd, 500);
 });
 window.addEventListener("scroll", function () {
 if (activePopover && !activeInspectId) closePopover();

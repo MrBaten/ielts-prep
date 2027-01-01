@@ -11,7 +11,7 @@
   })();
   var MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   var WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  var TABS = ["today", "cards", "write", "speak", "practice", "progress"];
+  var TABS = ["today", "cards", "write", "speak", "practice", "progress", "settings", "help"];
 
   // ================= utilities =================
   function esc(s) {
@@ -28,6 +28,7 @@
   function addDays(k, n) { var d = dateOf(k); d.setDate(d.getDate() + n); return keyOf(d); }
   function diffDays(a, b) { return Math.round((dateOf(b) - dateOf(a)) / 864e5); }
   function today() { return keyOf(new Date()); }
+  function longDate(k) { var d = dateOf(k); return d.getDate() + " " + MON[d.getMonth()] + " " + d.getFullYear(); }
   function pretty(k) { var d = dateOf(k); return WD[d.getDay()] + ", " + d.getDate() + " " + MON[d.getMonth()] + " " + d.getFullYear(); }
   function short(k) { var d = dateOf(k); return d.getDate() + " " + MON[d.getMonth()]; }
   function startOfToday() { var d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }
@@ -77,7 +78,7 @@
       catch (e) {
         storageFull = true;
         try { setSync("⚠ Not saved: phone storage for this app is full"); } catch (x) {}
-        toast("Storage is full, so your latest progress was NOT saved. Go to Progress → Save backup file, then delete old mistakes or essays.");
+        toast("Storage is full, so your latest progress was NOT saved. Go to Settings → Save backup file, then delete old mistakes or essays.");
       }
     }, 300);
   }
@@ -122,30 +123,44 @@
   }
 
   // ================= settings =================
-  function settings() {
-    return Object.assign({ holiday: 5, exam: "2027-02-14", target: 6.5, stretch: 7.5, newPerDay: 15, session: 10, exLevel: "both" }, get("settings") || {});
+  // exam: "" means the person has no test date yet. apps: optional study-abroad application tasks (off for new people).
+  var DEFAULTS = { holiday: -1, exam: "", target: 6.5, stretch: 0, newPerDay: 15, session: 10, exLevel: "both", dayType: "normal", apps: false };
+  function settings() { return Object.assign({}, DEFAULTS, get("settings") || {}); }
+  // People who used the app before the welcome screen existed keep the plan they already had.
+  function migrateSettings() {
+    var s = get("settings");
+    if (s && s.v >= 2) return;
+    // Nothing saved yet: a new person. Mark it now, so their first saved card is never mistaken for old data.
+    if (!Object.keys(S.docs).length) { put("settings", { v: 2, updated: "" }); return; }
+    var plan = null;
+    try { plan = JSON.parse(localStorage.getItem("ielts-pro-studyplan") || "null"); } catch (e) {}
+    var exam = plan && plan.hasConfiguredExamDate && /^\d{4}-\d{2}-\d{2}$/.test(plan.examDate) ? plan.examDate : "2027-02-14";
+    var old = { holiday: 5, exam: exam, target: 6.5, stretch: 7.5, apps: true, updated: "2000-01-01T00:00:00.000Z" };
+    put("settings", Object.assign(old, s || {}, { v: 2, welcomed: true }));
   }
+  var accountChecked = !window.claude;
+  function needsWelcome() { return accountChecked && !settings().welcomed && !ui.welcomeLater; }
   function setSettings(patch) {
-    var s = settings(); Object.assign(s, patch); s.updated = new Date().toISOString();
+    var s = settings(); Object.assign(s, { v: 2 }, patch); s.updated = new Date().toISOString();
     put("settings", s);
   }
 
   // ================= routine =================
   var TYPES = [
-    { id: "tired", name: "Tired", hint: "30 min" },
-    { id: "normal", name: "Normal", hint: "1–2 hr" },
-    { id: "good", name: "Good", hint: "2–3 hr" },
-    { id: "holiday", name: "Holiday", hint: "4–5 hr" }
+    { id: "tired", name: "Busy", hint: "30 min" },
+    { id: "normal", name: "Normal", hint: "1–2 hours" },
+    { id: "good", name: "Extra", hint: "2–3 hours" },
+    { id: "holiday", name: "Day off", hint: "4–5 hours" }
   ];
   var I = {
-    vocabRead: { id: "vocabRead", t: "Vocabulary or reading", m: 15 },
-    speak: { id: "speak", t: "Speaking practice (timed answers)", m: 15 },
-    weak: { id: "weak", t: "Your weakest skill (log a mock in Progress to find it)", m: 30 },
-    test: { id: "test", t: "Reading or listening test", m: 30 },
-    vocab: { id: "vocab", t: "Vocabulary", m: 15 },
-    essay: { id: "essay", t: "Task 2 essay or a full listening test", m: 40 },
-    mock: { id: "mock", t: "Full timed mock test", m: 165 },
-    review: { id: "review", t: "Review mistakes from the mock", m: 60 },
+    vocabRead: { id: "vocabRead", t: "Learn new words", m: 15 },
+    speak: { id: "speak", t: "Answer a speaking question", m: 15 },
+    weak: { id: "weak", t: "Practise your weakest skill", m: 30 },
+    test: { id: "test", t: "Do a reading or listening exercise", m: 30 },
+    vocab: { id: "vocab", t: "Review flashcards", m: 15 },
+    essay: { id: "essay", t: "Write a Task 2 essay", m: 40 },
+    mock: { id: "mock", t: "Take a full mock exam", m: 165 },
+    review: { id: "review", t: "Review your mistakes", m: 60 },
     prof: { id: "prof", t: "Professor shortlist and CV", m: 60 },
     replies: { id: "replies", t: "Answer professor replies", m: 15 },
     email1: { id: "email1", t: "Email 1 professor (personal, CV and paper link)", m: 30 },
@@ -155,7 +170,7 @@
     docs: { id: "docs", t: "Statement of purpose and scholarship documents", m: 120 },
     tracker: { id: "tracker", t: "Update your application tracker", m: 30 }
   };
-  function isAppsMode(k) { return k > settings().exam; }
+  function isAppsMode(k) { var st = settings(); return !!(st.apps && st.exam && k > st.exam); }
   function tasksFor(k, type) {
     if (isAppsMode(k)) {
       if (type === "tired") return [I.replies, I.speak];
@@ -167,9 +182,9 @@
     if (type === "normal") return [I.weak, I.test, I.speak, I.vocab];
     if (type === "good") return [I.weak, I.test, I.speak, I.vocab, I.essay];
     var mo = dateOf(k).getMonth();
-    return (mo === 10 || mo === 11) ? [I.mock, I.review] : [I.mock, I.review, I.prof];
+    return (!settings().apps || mo === 10 || mo === 11) ? [I.mock, I.review] : [I.mock, I.review, I.prof];
   }
-  function defaultType(k) { return dateOf(k).getDay() === +settings().holiday ? "holiday" : "normal"; }
+  function defaultType(k) { var st = settings(); return dateOf(k).getDay() === +st.holiday ? "holiday" : (st.dayType || "normal"); }
   function dayRec(k) {
     var r = get(k);
     return { type: (r && r.type) || defaultType(k), done: (r && Array.isArray(r.done)) ? r.done.slice() : [] };
@@ -348,9 +363,9 @@
 
   // ================= bands, mocks, weakest skill =================
   function overallBand(l, r, w, s) {
-    var v = [l, r, w, s].map(Number);
-    if (v.some(function (x) { return isNaN(x) || x <= 0; })) return null;
-    var avg = (v[0] + v[1] + v[2] + v[3]) / 4;
+    var given = [l, r, w, s].filter(function (x, i) { return i < 3 || (x != null && x !== ""); });
+    if (given.some(function (x) { return x == null || x === "" || isNaN(x) || Number(x) < 0; })) return null;
+    var avg = given.reduce(function (a, x) { return a + Number(x); }, 0) / given.length;
     return Math.floor(avg * 2 + 0.5) / 2;
   }
   function rawToBand(raw, table) {
@@ -365,7 +380,7 @@
     var last = m[m.length - 1], best = null;
     ["W", "S", "R", "L"].forEach(function (k) {
       var v = Number(last[k]);
-      if (!isNaN(v) && (best === null || v < best.band)) best = { key: k, band: v };
+      if (last[k] != null && !isNaN(v) && (best === null || v < best.band)) best = { key: k, band: v };
     });
     if (!best) return null;
     var sk = SKILLS.filter(function (s) { return s[0] === best.key; })[0];
@@ -524,15 +539,15 @@
     }
     var m = {
       cancelled: "",
-      rate_limited: "Too many AI requests, or your Claude usage limit is reached. Try again later.",
-      refused: "Claude declined this request. Try different wording.",
+      rate_limited: "Too many AI requests right now. Wait a few minutes, then try again.",
+      refused: "The AI declined this request. Try different wording.",
       invalid_json: "The AI answer came back in the wrong format. Please try again.",
       empty_completion: "The AI gave an empty answer. Please try again.",
       session_expired: "Please sign in to Claude again.",
       prompt_too_large: "That text is too long to send. Try a shorter piece.",
-      not_available: "AI features need the Claude version, or an API key in Progress → AI settings.",
+      not_available: "AI marking needs your own API key. Add it in Settings → AI marking.",
       offline: "You’re offline. AI features work again when you’re back online.",
-      bad_key: "Your API key was rejected. Check it in Progress → AI settings.",
+      bad_key: "Your API key was rejected. Check it in Settings → AI marking.",
       no_credit: "Your API account has run out of credit.",
       network: "Couldn’t reach the AI service. Check your internet connection."
     };
@@ -552,13 +567,13 @@
   function aiFail(e) { var m = aiErrMsg(e); if (m) toast(m); render(); }
   function busyBlock(key) {
     if (!ui.busy || ui.busy.key !== key) return "";
-    return '<div class="thinking"><span>Claude is thinking<span class="dots"></span> this can take up to a minute.</span><button class="btn ghost small" data-act="stopAi">Stop</button></div>';
+    return '<div class="thinking"><span>Working<span class="dots"></span> this can take up to a minute.</span><button class="btn ghost small" data-act="stopAi">Stop</button></div>';
   }
   function aiNote() {
     if (aiReady()) return "";
     if (window.claude) return '<p class="note">AI features (marking, feedback, new drills) switch on when you allow Claude for this page.</p>';
     if (AI && !navigator.onLine) return '<p class="note">You’re offline: AI features come back when you’re online. Everything else works.</p>';
-    return '<p class="note">AI features (marking, feedback, new drills): add an API key in <a href="#progress">Progress → AI settings</a>, or use the Claude version.</p>';
+    return '<p class="note">Optional: for AI marking and feedback, add your own API key in <a href="#settings">Settings</a>. Everything else works without it.</p>';
   }
 
   var persisted = null;
@@ -755,19 +770,21 @@
   var view = $("view");
   function render() {
     var st = settings(), t = today();
-    var toExam = diffDays(t, st.exam);
-    $("countdown").textContent = toExam > 0 ? toExam + " days to exam" : (toExam === 0 ? "Exam today" : "Exam done");
-    $("countdown").hidden = ui.tab === "today";
-    $("targetChip").textContent = "Target " + band(st.target) + (st.stretch > st.target ? " · aim " + band(st.stretch) : "");
-    $("phaseLine").textContent = isAppsMode(t) ? "Applications phase" : "IELTS Academic · exam " + short(st.exam);
+    var line = "IELTS Academic";
+    if (isAppsMode(t)) line = "Applications phase";
+    else if (ui.tab !== "today" && st.exam && st.exam >= t) line = st.exam === t ? "Your exam is today" : plural(diffDays(t, st.exam), "day") + " to your exam";
+    $("phaseLine").textContent = line;
+    var welcome = ui.tab === "today" && needsWelcome();
+    document.body.classList.toggle("welcoming", welcome);
+    ["settings", "help"].forEach(function (n) { var a = $(n + "Link"); if (!a) return; if (ui.tab === n) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
     var links = document.querySelectorAll(".tabbar a");
     for (var i = 0; i < links.length; i++) {
       if (links[i].getAttribute("data-tab") === ui.tab) links[i].setAttribute("aria-current", "page"); else links[i].removeAttribute("aria-current");
     }
     var due = dueCount(), b = $("dueBadge");
     b.hidden = !due; b.textContent = due > 99 ? "99+" : due;
-    var fn = { today: viewToday, cards: viewCards, write: viewWrite, speak: viewSpeak, practice: viewPractice, progress: viewProgress }[ui.tab];
-    view.innerHTML = ui.tab === "today" ? viewToday(due) : fn();
+    var fn = { today: viewToday, cards: viewCards, write: viewWrite, speak: viewSpeak, practice: viewPractice, progress: viewProgress, settings: viewSettings, help: viewHelp }[ui.tab];
+    view.innerHTML = welcome ? viewWelcome() : (ui.tab === "today" ? viewToday(due) : fn());
     paintTimers();
     fixAudioDur();
   }
@@ -791,7 +808,7 @@
   }
 
   // ---------------- TODAY ----------------
-  var GO = { vocab: "cards", vocabRead: "cards", test: "practice", speak: "speak", essay: "write", weak: "progress", mock: "progress" };
+  var GO = { vocab: "cards", vocabRead: "cards", test: "practice", speak: "speak", essay: "write", weak: "practice", mock: "mock", review: "progress" };
   function viewToday(dueForRender) {
     var t = today(), k = ui.sel, r = dayRec(k), list = tasksFor(k, r.type), s = scoreOf(k);
     var due = dueForRender == null ? dueCount() : dueForRender, newCount = newLeft();
@@ -808,36 +825,37 @@
     var streak = 0, cur = scoreOf(t).floor ? t : addDays(t, -1);
     while (scoreOf(cur).floor && streak < 400) { streak++; cur = addDays(cur, -1); }
 
-    var h = backupDue() ? '<section class="card notice"><b>Back up your progress</b><p class="note">It has been over 2 weeks. A backup file keeps your words safe if the phone is reset.</p><div class="row"><button class="btn small" data-act="downloadBackup">Save backup file</button><button class="btn ghost small" data-act="snoozeBackup">Later</button></div></section>' : "";
+    var h = browserNotice() + examStrip(st, t) + guideCard();
+    h += backupDue() ? '<section class="card notice"><b>Back up your progress</b><p class="note">It has been over 2 weeks. A backup file keeps your words safe if the phone is reset.</p><div class="row"><button class="btn small" data-act="downloadBackup">Save backup file</button><button class="btn ghost small" data-act="snoozeBackup">Later</button></div></section>' : "";
     var ready = Math.min(due + newCount, sessSize());
-    h += '<section class="card"><div class="row between"><h2>Focus today</h2><span class="note">' + esc(pretty(t)) + '</span></div>';
-    h += ready ? '<button class="btn big wide" data-act="todayReview">Next: review ' + ready + ' cards · ~' + estMin(ready) + ' min</button>' : '<button class="btn big wide" data-act="go" data-tab="' + (weak ? weak.tab : "practice") + '">Next: ' + (weak ? "practise " + esc(weak.name) : "a Reading or Listening exercise") + '</button>';
+    h += '<section class="card"><div class="row between"><h2>Start here</h2><span class="note">' + esc(pretty(t)) + '</span></div>';
+    h += ready ? '<button class="btn big wide" data-act="todayReview">' + (due ? "Review " : "Learn ") + plural(ready, "word") + ' (about ' + estMin(ready) + ' min)</button>' : '<button class="btn big wide" data-act="go" data-tab="' + (weak ? weak.tab : "practice") + '">' + (weak ? "Practise " + esc(weak.name) : "Do a reading or listening exercise") + '</button>';
     h += '<div class="tiles">';
-    h += '<button class="tile' + (due > 30 ? " alert" : "") + '" data-act="go" data-tab="cards"><b>' + due + '</b><span>flashcards due' + (newCount ? " · " + newCount + " new" : "") + ' · ~' + estMin(Math.min(due + newCount, sessSize())) + ' min a session' + (ui.cards.level !== "all" ? " · " + { basic: "Basic", inter: "Intermediate", adv: "Advanced" }[ui.cards.level] : "") + '</span></button>';
-    h += '<div class="tile"><b>' + fmtMin(s.min) + '</b><span>studied today · ' + s.n + '/' + s.count + ' tasks</span></div>';
-    h += '<div class="tile"><b>' + streak + '</b><span>day streak</span></div></div>';
-    h += '<details class="today-more"><summary>More progress</summary><div class="tiles">';
+    h += '<button class="tile' + (due > 30 ? " alert" : "") + '" data-act="go" data-tab="cards"><b>' + (due || newCount) + '</b><span>' + (due ? "words to review" : "new words today") + '</span></button>';
+    h += '<div class="tile"><b>' + fmtMin(s.min) + '</b><span>studied today</span></div>';
+    h += '<div class="tile"><b>' + streak + '</b><span>' + (streak === 1 ? "day" : "days") + ' in a row</span></div></div>';
+    h += '<details class="today-more"><summary>This week</summary><div class="tiles">';
     if (weak) {
       var gap = st.target - weak.band;
       h += '<button class="tile' + (gap > 0 ? " alert" : "") + '" data-act="go" data-tab="' + weak.tab + '"><b>' + esc(weak.name) + '</b><span>weakest skill · ' + band(weak.band) + (gap > 0 ? ", " + gap.toFixed(1) + " below target" : "") + '</span></button>';
     } else {
-      h += '<button class="tile" data-act="go" data-tab="progress"><b>?</b><span>weakest skill: log a mock test to find it</span></button>';
+      h += '<button class="tile" data-act="go" data-tab="progress"><b>Not known yet</b><span>your weakest skill. Add a mock test result to find it</span></button>';
     }
     h += '<button class="tile" data-act="go" data-tab="write"><b>' + essays7.length + '</b><span>' + (essays7.length === 1 ? "essay" : "essays") + ' this week' + (essayAvg ? " · avg " + band(Math.round(essayAvg * 2) / 2) : "") + '</span></button>';
     h += '</div><p class="note">Last 7 days: ' + plural(reviews7, "card review") + ' · ' + plural(speaks7, "speaking session") + ' · ' + plural(drills7.length, "drill") + (dAcc !== null ? " (" + dAcc + "% correct)" : "") + '.</p></details></section>';
 
     // routine
     var label = k === t ? "Today" : (k === addDays(t, -1) ? "Yesterday" : (k === addDays(t, 1) ? "Tomorrow" : WD[dateOf(k).getDay()]));
-    h += '<section class="card"><h2>Daily checklist</h2><div class="datebar"><button class="iconbtn" data-act="dayPrev" aria-label="Previous day">' + ICON.prev + '</button><div class="label">' + label + '<small>' + esc(pretty(k)) + '</small></div><button class="iconbtn" data-act="dayNext" aria-label="Next day">' + ICON.next + '</button></div>';
+    h += '<section class="card"><h2>Today’s plan</h2><div class="datebar"><button class="iconbtn" data-act="dayPrev" aria-label="Previous day">' + ICON.prev + '</button><div class="label">' + label + '<small>' + esc(pretty(k)) + '</small></div><button class="iconbtn" data-act="dayNext" aria-label="Next day">' + ICON.next + '</button></div>';
     if (k !== t) h += '<button class="btn ghost small" data-act="dayToday">Back to today</button>';
-    h += '<div class="seg" role="group" aria-label="What kind of day is it?">';
+    h += '<p class="fieldlabel" id="dayTypeLabel">How much time do you have?</p><div class="seg" role="group" aria-labelledby="dayTypeLabel">';
     TYPES.forEach(function (ty) { h += '<button type="button" data-act="setType" data-type="' + ty.id + '" aria-pressed="' + (ty.id === r.type) + '">' + ty.name + '<span>' + ty.hint + '</span></button>'; });
     h += '</div><div class="row between small num"><span>' + s.n + ' of ' + s.count + ' done</span><span>' + s.min + ' / ' + s.total + ' min</span></div>';
     h += '<div class="bar" aria-hidden="true"><i style="width:' + (s.total ? Math.round(s.min / s.total * 100) : 0) + '%"></i></div>';
-    h += '<span class="floor ' + (s.floor ? "met" : "not") + '">' + (s.full ? "All done. Good work." : (s.floor ? "30-minute floor met" : "30-minute floor not met yet")) + '</span><ul class="tasks">';
+    h += '<span class="floor ' + (s.floor ? "met" : "not") + '">' + (s.full ? "All done. Good work." : (s.floor ? "30 minutes done. Your streak is safe." : "Tick 30 minutes of tasks to keep your streak.")) + '</span><ul class="tasks">';
     list.forEach(function (it) {
       var on = r.done.indexOf(it.id) !== -1;
-      h += '<li><label class="task' + (on ? " done" : "") + '" for="cb-' + it.id + '"><input type="checkbox" id="cb-' + it.id + '" data-ch="tick" data-id="' + it.id + '"' + (on ? " checked" : "") + '><span class="t">' + esc(it.t) + '</span><span class="m">' + fmtMin(it.m) + '</span></label>' + (GO[it.id] ? '<button class="iconbtn sm go" data-act="go" data-tab="' + (it.id === "weak" ? (weak ? weak.tab : "progress") : GO[it.id]) + '" aria-label="Open ' + esc(it.t) + '">›</button>' : "") + '</li>';
+      h += '<li><label class="task' + (on ? " done" : "") + '" for="cb-' + it.id + '"><input type="checkbox" id="cb-' + it.id + '" data-ch="tick" data-id="' + it.id + '"' + (on ? " checked" : "") + '><span class="t">' + esc(it.t) + '</span><span class="m">' + fmtMin(it.m) + '</span></label>' + taskButton(it, weak) + '</li>';
     });
     h += '</ul></section>';
 
@@ -845,12 +863,96 @@
     var met = 0, mins = 0;
     for (var j = 0; j < 7; j++) { var sc = scoreOf(addDays(t, -j)); if (sc.floor) met++; mins += sc.min; }
     h += '<section class="card"><details class="history-details"><summary><b>Study history</b><span>' + streak + ' day streak · ' + (mins >= 60 ? Math.floor(mins / 60) + "h" + (mins % 60 ? " " + (mins % 60) + "m" : "") : mins + "m") + ' this week</span></summary><h2>Last 14 days</h2><div class="tiles">';
-    h += '<div class="tile"><b>' + streak + '</b><span>day streak</span></div><div class="tile"><b>' + met + '/7</b><span>days met the floor</span></div><div class="tile"><b>' + (mins >= 60 ? Math.floor(mins / 60) + "h" + (mins % 60 ? " " + (mins % 60) + "m" : "") : mins + "m") + '</b><span>studied, last 7 days</span></div></div><div class="strip">';
+    h += '<div class="tile"><b>' + streak + '</b><span>day streak</span></div><div class="tile"><b>' + met + ' of 7</b><span>days with 30+ min</span></div><div class="tile"><b>' + (mins >= 60 ? Math.floor(mins / 60) + "h" + (mins % 60 ? " " + (mins % 60) + "m" : "") : mins + "m") + '</b><span>studied, last 7 days</span></div></div><div class="strip">';
     for (var d = 13; d >= 0; d--) {
       var dk = addDays(t, -d), sc2 = scoreOf(dk);
       h += '<button class="day' + (sc2.full ? " full" : (sc2.floor ? " partial" : "")) + (dk === k ? " sel" : "") + '" data-act="pickDay" data-day="' + dk + '" aria-label="' + esc(pretty(dk)) + ': ' + sc2.min + ' minutes"></button>';
     }
-    h += '</div><div class="row between note"><span>' + short(addDays(t, -13)) + '</span><span>Today</span></div><div class="legend"><span><i></i>Not met</span><span><i class="p"></i>30+ min</span><span><i class="f"></i>All tasks done</span></div></details></section>';
+    h += '</div><div class="row between note"><span>' + short(addDays(t, -13)) + '</span><span>Today</span></div><div class="legend"><span><i></i>Under 30 min</span><span><i class="p"></i>30+ min</span><span><i class="f"></i>All tasks done</span></div></details></section>';
+    return h;
+  }
+
+  function taskButton(it, weak) {
+    var to = it.id === "weak" && weak ? weak.tab : GO[it.id];
+    if (!to) return "";
+    return '<button class="btn ghost small go" ' + (to === "mock" ? 'data-act="openMock"' : 'data-act="go" data-tab="' + to + '"') + ' aria-label="Open: ' + esc(it.t) + '">Open</button>';
+  }
+  function examStrip(st, t) {
+    var days = st.exam ? diffDays(t, st.exam) : null, big, small;
+    if (days === null) { big = "No exam date yet"; small = "Target band " + band(st.target); }
+    else if (days > 0) { big = plural(days, "day") + " to your exam"; small = longDate(st.exam) + ", target band " + band(st.target); }
+    else if (days === 0) { big = "Your exam is today"; small = "Good luck. You have practised for this."; }
+    else { big = "Your exam date has passed"; small = longDate(st.exam) + ". Taking it again? Set a new date."; }
+    return '<section class="examstrip"><div class="grow"><b>' + esc(big) + '</b><span>' + esc(small) + '</span></div><button class="btn ghost small" data-act="go" data-tab="settings" aria-label="Change exam date or target band">' + (days === null ? "Add date" : "Change") + '</button></section>';
+  }
+  // Links opened inside Facebook, Messenger, Instagram or LinkedIn use a separate browser that can lose saved progress.
+  function inAppBrowser() { return /FBAN|FBAV|FB_IAB|Messenger|Instagram|LinkedInApp|Line\//i.test(navigator.userAgent || ""); }
+  function isStandalone() { return (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true; }
+  function isIOS() { return /iPhone|iPad|iPod/.test(navigator.userAgent || ""); }
+  function browserNotice() {
+    if (window.claude || !inAppBrowser()) return "";
+    var br = isIOS() ? "Safari" : "Chrome";
+    return '<section class="card notice"><b>Open this page in ' + br + '</b><p class="note">You are inside another app’s browser, so your progress may not be saved. Tap the menu (⋯ or ⋮) and choose “Open in browser”, or copy the link and paste it into ' + br + '.</p><p class="note" lang="bn">আপনি অন্য একটি অ্যাপের ভেতরে আছেন। অগ্রগতি সেভ রাখতে লিংকটি ' + br + '-এ খুলুন।</p><button class="btn small" data-act="copyLink">Copy link</button></section>';
+  }
+  function installHelp() {
+    if (window.claude || isStandalone()) return "";
+    if (installEvt) return '<button class="btn" data-act="installApp">Install the app</button>';
+    return '<p class="note">' + (isIOS() ? "In Safari, tap the Share button, then “Add to Home Screen”." : "In Chrome, open the ⋮ menu, then tap “Install app” or “Add to Home screen”.") + '</p>';
+  }
+  function guideCard() {
+    if (settings().guideDone !== false) return "";
+    return '<section class="card guide"><div class="row between"><h2>New here?</h2><button class="iconbtn" data-act="guideDone" aria-label="Hide this tip">✕</button></div><p>Do the tasks in <b>Today’s plan</b> and tick them off. Start with the green button. It takes about 2 minutes.</p><p class="bn" lang="bn">প্রতিদিন “Today’s plan”-এর কাজগুলো করুন আর টিক দিন। শুরু করুন সবুজ বাটন দিয়ে।</p>' + '<div class="row"><button class="btn ghost small" data-act="go" data-tab="help">See how everything works</button></div></section>';
+  }
+
+  // ---------------- WELCOME (first visit) ----------------
+  var BANDS = [5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9];
+  function viewWelcome() {
+    var w = ui.welcome || (ui.welcome = { exam: "", noDate: false, target: 6.5, dayType: "normal" });
+    var h = browserNotice() + '<section class="card welcome"><div><h2>Set up your IELTS study plan</h2><p>Answer three quick questions. You can change them any time.</p><p class="bn" lang="bn">তিনটি ছোট প্রশ্নের উত্তর দিন। পরে যেকোনো সময় বদলাতে পারবেন।</p></div>';
+    h += '<fieldset><legend>1. When is your exam?<span class="bn" lang="bn">আপনার পরীক্ষা কবে?</span></legend><input type="date" data-ch="w_exam" aria-label="Exam date" min="' + today() + '" value="' + esc(w.exam) + '"' + (w.noDate ? " disabled" : "") + '><label class="choice"><input type="checkbox" data-ch="w_nodate"' + (w.noDate ? " checked" : "") + '> I don’t have a date yet</label></fieldset>';
+    h += '<fieldset><legend>2. What overall band do you need?<span class="bn" lang="bn">কত ব্যান্ড স্কোর দরকার?</span></legend><div class="bandpick" role="group" aria-label="Target band">' + [5.5, 6, 6.5, 7, 7.5, 8].map(function (b) { return '<button type="button" data-act="wBand" data-v="' + b + '" aria-pressed="' + (w.target === b) + '">' + band(b) + '</button>'; }).join("") + '</div></fieldset>';
+    h += '<fieldset><legend>3. How long can you study on a normal day?<span class="bn" lang="bn">সাধারণ দিনে কতক্ষণ পড়তে পারবেন?</span></legend><div class="seg" role="group" aria-label="Study time on a normal day">' + [["tired", "30 min"], ["normal", "1–2 hours"], ["good", "2–3 hours"]].map(function (o) { return '<button type="button" data-act="wTime" data-v="' + o[0] + '" aria-pressed="' + (w.dayType === o[0]) + '">' + o[1] + '</button>'; }).join("") + '</div></fieldset>';
+    h += (w.error ? '<p class="formerror" role="alert">' + esc(w.error) + '</p>' : "") + '<button class="btn big wide" data-act="wDone">Show my plan</button><div class="row between"><button class="textbtn" data-act="wSkip">Skip for now</button><button class="textbtn" data-act="wRestore">I have a backup</button></div></section>';
+    h += '<p class="note center">Free, with no account. ' + (window.claude ? "" : "Your answers and progress stay on this device. ") + 'This is an independent study tool, not an official IELTS product.</p>';
+    return h;
+  }
+
+  // ---------------- HELP ----------------
+  function viewHelp() {
+    var bn = ui.helpLang === "bn", rows = bn ? [
+      ["Today", "আজকের কাজের তালিকা। কাজ শেষ হলে টিক দিন। দিনে অন্তত ৩০ মিনিট করলে streak ঠিক থাকে।", "today"],
+      ["Cards", "বাংলা অর্থসহ শব্দের ফ্ল্যাশকার্ড। যে শব্দ ভুলে যান, সেটি তাড়াতাড়ি আবার আসে।", "cards"],
+      ["Writing", "Task 1 ও Task 2-এর প্রশ্ন, টাইমার আর শব্দ গণনা।", "write"],
+      ["Speaking", "টাইমারসহ Part 1, 2 ও 3-এর প্রশ্ন। নিজের কথা রেকর্ড করে শুনতে পারবেন।", "speak"],
+      ["Practice", "প্রশ্নের ধরন অনুযায়ী Reading ও Listening অনুশীলন, আর পুরো mock exam।", "practice"],
+      ["Progress", "mock test-এর স্কোর, দুর্বল দিক আর ভুলের তালিকা।", "progress"]
+    ] : [
+      ["Today", "Your task list for the day. Tick each task when you finish. 30 minutes a day keeps your streak.", "today"],
+      ["Cards", "Word flashcards with Bangla meanings. Words you forget come back sooner.", "cards"],
+      ["Writing", "Task 1 and Task 2 questions with a timer and word count.", "write"],
+      ["Speaking", "Part 1, 2 and 3 questions with a timer. Record yourself and listen back.", "speak"],
+      ["Practice", "Reading and Listening exercises by question type, plus a full mock exam.", "practice"],
+      ["Progress", "Your mock test bands, weak points and list of mistakes.", "progress"]
+    ];
+    var L = bn ? ' lang="bn"' : "";
+    var qa = bn ? [
+      ["ইন্টারনেট ছাড়া চলবে?", "হ্যাঁ। একবার ইন্টারনেট চালু রেখে খুলুন, তারপর অফলাইনেও চলবে। শুধু AI মার্কিংয়ের জন্য ইন্টারনেট লাগে।"],
+      ["আমার অগ্রগতি কোথায় থাকে?", "শুধু এই ডিভাইসে। ব্রাউজারের ডেটা মুছে ফেললে অগ্রগতিও মুছে যাবে। তাই মাঝে মাঝে Settings থেকে backup রাখুন।"],
+      ["AI মার্কিং কি লাগবেই?", "না, এটি ঐচ্ছিক। ব্যবহার করতে চাইলে নিজের API key লাগবে এবং খরচ আপনার API অ্যাকাউন্ট থেকে কাটা হবে।"],
+      ["এখানকার ব্যান্ড স্কোর কি অফিসিয়াল?", "না, সব স্কোর আনুমানিক। এই অ্যাপ IELTS-এর অফিসিয়াল কোনো পণ্য নয়।"]
+    ] : [
+      ["Does it work without internet?", "Yes. Open it once while you are online and it will work offline after that. Only AI marking needs internet."],
+      ["Where is my progress saved?", "Only on this device. If you clear your browser data, your progress is deleted too, so save a backup from Settings now and then."],
+      ["Do I need AI marking?", "No, it is optional. To use it you need your own API key, and your API account is charged for it."],
+      ["Are the band scores official?", "No. Every score here is an estimate. This app is not an official IELTS product."]
+    ];
+    var h = '<section class="card"><div class="row between"><h2>' + (bn ? '<span lang="bn">কীভাবে ব্যবহার করবেন</span>' : "How it works") + '</h2><div class="seg langseg" role="group" aria-label="Language"><button data-act="helpLang" data-v="en" aria-pressed="' + !bn + '">English</button><button data-act="helpLang" data-v="bn" lang="bn" aria-pressed="' + bn + '">বাংলা</button></div></div><div class="helplist">';
+    rows.forEach(function (r) { h += '<a href="#' + r[2] + '"><b>' + r[0] + '</b><span' + L + '>' + esc(r[1]) + '</span></a>'; });
+    h += '</div></section><section class="card"><h2>' + (bn ? '<span lang="bn">সাধারণ প্রশ্ন</span>' : "Common questions") + '</h2><div class="faq">';
+    qa.forEach(function (q) { h += '<details><summary' + L + '>' + esc(q[0]) + '</summary><p' + L + '>' + esc(q[1]) + '</p></details>'; });
+    h += '</div></section>';
+    var ins = installHelp();
+    if (ins) h += '<section class="card"><h2>' + (bn ? '<span lang="bn">ফোনে অ্যাপ হিসেবে রাখুন</span>' : "Keep it on your home screen") + '</h2>' + ins + '</section>';
     return h;
   }
 
@@ -902,13 +1004,13 @@
     h += '<div class="row between"><span class="note">Cards per session</span><div class="seg small" role="group" aria-label="Cards per session">' + [5, 10, 15].concat([5, 10, 15].indexOf(sessSize()) === -1 ? [sessSize()] : []).sort(function (a, b) { return a - b; }).map(function (k) { return '<button data-act="sessSize" data-v="' + k + '" aria-pressed="' + (sessSize() === k) + '">' + k + '</button>'; }).join("") + '</div></div></section>';
 
     h += '<div class="modes">';
-    h += modeTile("cloze", "Gap-fill", "Recall the word inside a real sentence: the most effective drill", "✎");
-    h += modeTile("match", "Match game", "Pair 6 words with their meanings against the clock", "⚡");
-    h += modeTile("spell", "Spelling drill", "Hear a word, type it: trains Listening spelling", "🎧");
+    h += modeTile("cloze", "Gap-fill", "Fill in the missing word in a sentence", "✎");
+    h += modeTile("match", "Match game", "Match 6 words to their meanings, timed", "⚡");
+    h += modeTile("spell", "Spelling drill", "Hear a word and type it", "🎧");
     h += modeTile("quiz", "Meaning quiz", "Pick the right word for each meaning", "✓");
     h += modeTile("difficult", "Difficult words", counts.difficult ? counts.difficult + " words you keep forgetting" : "Words you forget twice appear here", "!");
-    h += modeTile("browse", "Browse & filter", "Filter by level, status and type; add your own words", "⌕");
-    h += '</div><p class="note">Drills use the level and deck chosen at the top. Browse also filters by what you have learnt.</p>';
+    h += modeTile("browse", "All words", "Search the list or add your own words", "⌕");
+    h += '</div><p class="note">These use the level and topic you chose at the top.</p>';
     return h;
   }
   function modeTile(m, title, sub, mark) {
@@ -978,10 +1080,10 @@
     var sess = ui.cards.session, s = srs(), st = s.cards[sess.queue[sess.i]];
     if (!sess.revealed) return '<button class="btn big wide" data-act="reveal">Show answer</button><p class="note center" id="flipHint">Tap the card to flip<span class="kbd"> · keyboard: space or Enter</span></p>';
     var h = '<div class="rate">';
-    [["again", "Again", 0], ["hard", "Hard", 1], ["good", "Good", 2], ["easy", "Easy", 3]].forEach(function (b) {
+    [["again", "Forgot", 0], ["hard", "Hard", 1], ["good", "Knew it", 2], ["easy", "Easy", 3]].forEach(function (b) {
       h += '<button class="' + b[0] + '" data-act="rate" data-q="' + b[2] + '">' + b[1] + '<span>' + ivlLabel(st, b[2]) + '</span></button>';
     });
-    h += '</div><p class="note center" id="flipHint">Swipe the card: right = Good, left = Again<span class="kbd"> · keys 1–4</span>. Cards you mark Again come back once at the end.</p>';
+    h += '</div><p class="note center" id="flipHint">Did you remember it? You can also swipe right for “Knew it” or left for “Forgot”<span class="kbd">, or press 1 to 4</span>. The time shows when the card comes back.</p>';
     if (aiReady()) {
       h += '<details class="practise"' + (sess.use || sess.check ? " open" : "") + '><summary class="textbtn">Practise: write a sentence with this word</summary><div class="row" style="margin-top:8px"><input type="text" class="grow" placeholder="Your sentence" data-in="useIt" value="' + esc(sess.use || "") + '" aria-label="Your sentence"><button class="btn ghost small" data-act="checkUse"' + (ui.busy ? " disabled" : "") + '>Check</button></div>' + busyBlock("checkUse");
       if (sess.check) h += '<div class="fix"><b style="color:' + (sess.check.ok ? "var(--good)" : "var(--bad)") + '">' + (sess.check.ok ? "Correct use" : "Not quite") + '</b><span>' + esc(sess.check.feedback) + '</span>' + (sess.check.better ? '<span class="muted">Better: ' + esc(sess.check.better) + '</span>' : "") + '</div>';
@@ -1009,7 +1111,7 @@
     var autoBtn = '<button class="iconbtn' + (autoPlay ? " on" : "") + '" data-act="toggleAuto" aria-pressed="' + autoPlay + '" aria-label="Auto-play pronunciation">' + ICON.sound + '</button>';
     var tot = sess.total || sess.queue.length, extra = sess.queue.length - tot;
     var h = '<section class="card session">' + sessHead("cardsHome", Math.min(sess.i, tot), tot, (extra > 0 ? '<span class="chip quiet" title="Cards you marked Again come back once">' + (sess.i >= tot ? "repeat " + (sess.i - tot + 1) + "/" + extra : "+" + extra + " again") + '</span>' : "") + (canSay() ? autoBtn : ""));
-    h += '<div class="flipwrap' + (ui.noAnim ? " noanim" : "") + '" id="flipwrap"><div class="swipe-tag again" id="tagAgain">Again</div><div class="swipe-tag good" id="tagGood">Good</div>';
+    h += '<div class="flipwrap' + (ui.noAnim ? " noanim" : "") + '" id="flipwrap"><div class="swipe-tag again" id="tagAgain">Forgot</div><div class="swipe-tag good" id="tagGood">Knew it</div>';
     h += '<div class="flipcard' + (sess.revealed ? " flipped" : "") + '" id="flipcard" tabindex="0" aria-describedby="flipHint">';
     h += '<div class="face front"><div class="row between full"><span class="chip quiet">' + esc(D.TOPICS[x.topic] || "") + '</span><span><span class="cefr">' + esc(x.lvl) + '</span> <span class="lvl ' + lv + '">' + (lv === "review" ? "learnt" : lv) + '</span></span></div><div class="word" aria-live="polite" aria-atomic="true">' + esc(x.w) + '</div><div class="pos">' + esc(x.pos || "") + ' · ' + esc(lvlName(x.lvl)) + '</div>' + speakBtn(x.w) + '<div class="hint">Do you know it? Say the meaning, then tap.</div></div>';
     h += '<div class="face back"><div class="row"><div class="word sm grow">' + esc(x.w) + '</div>' + speakBtn(x.w) + '</div><div class="def">' + esc(x.def) + '</div>';
@@ -1065,7 +1167,7 @@
     var wasRevealed = sess.revealed;
     sess.revealed = true;
     el.classList.toggle("flipped");
-    if (!wasRevealed) { var ctr = $("sessControls"); if (ctr) ctr.innerHTML = reviewControls(); }
+    if (!wasRevealed) { var ctr = $("sessControls"); if (ctr) { ctr.innerHTML = reviewControls(); var rb = ctr.querySelector(".rate"); if (rb && rb.getBoundingClientRect().bottom > window.innerHeight - 76) rb.scrollIntoView({ block: "end" }); } }
   }
   function viewSpell() {
     var sp = ui.cards.spell;
@@ -1218,7 +1320,7 @@
   }
   function statsHtml(t, task) {
     var s = textStats(t), min = task === 1 ? 150 : 250;
-    var h = '<span class="chip' + (s.words >= min ? "" : " warn") + '">' + s.words + ' / ' + min + ' words</span><span class="chip quiet">' + s.paras + ' paragraphs</span><span class="chip quiet">' + s.avg + ' words per sentence</span><span class="chip quiet">' + s.linkers.length + ' linking phrases</span>';
+    var h = '<span class="chip' + (s.words >= min ? "" : " warn") + '">' + s.words + ' / ' + min + ' words</span><span class="chip quiet">' + plural(s.paras, "paragraph") + '</span><span class="chip quiet">' + s.avg + ' words per sentence</span><span class="chip quiet">' + s.linkers.length + ' linking phrases</span>';
     if (s.rep.length) h += '<span class="chip warn">Repeated: ' + esc(s.rep.join(", ")) + '</span>';
     return h;
   }
@@ -1267,7 +1369,7 @@
     h += '<textarea class="essay" id="essayBox" data-in="essay" placeholder="Write your answer here. Plan for 3–5 minutes first." aria-label="Your answer">' + esc(w.text) + '</textarea>';
     h += '<div class="stats" id="essayStats">' + statsHtml(w.text, w.task) + '</div>';
     if (aiReady()) h += '<button class="btn wide" data-act="grade"' + (ui.busy ? " disabled" : "") + '>Mark my answer (AI band estimate)</button>';
-    h += busyBlock("grade") + '<div class="grid2"><button class="btn ghost" data-act="saveEssay">Save without marking</button><button class="btn ghost" data-act="newEssay">Start a new answer</button></div>' + confirmBlock("essayNew", "Discard this unsaved answer?") + aiNote() + '</section>';
+    h += busyBlock("grade") + '<div class="grid2"><button class="btn ghost" data-act="saveEssay">' + (aiReady() ? "Save without marking" : "Save my essay") + '</button><button class="btn ghost" data-act="newEssay">Start a new answer</button></div>' + confirmBlock("essayNew", "Discard this unsaved answer?") + (AI || window.claude ? aiNote() : "") + '</section>';
     if (w.result) h += '<section class="card"><h2>Feedback</h2>' + resultHtml(w.result, "essay") + '</section>';
 
     var essays = docsWithPrefix("e_").sort(function (a, b) { return a.date < b.date ? 1 : -1; });
@@ -1310,7 +1412,7 @@
       h += '<div class="row"><button class="btn ghost small" data-act="nextCue">Another topic</button>' + (canSay() && sp.part === 3 ? '<button class="btn ghost small" data-act="sayP3">' + ICON.sound + ' Hear the questions</button>' : "") + '</div>';
     }
     var fw = ((window.IELTS_DATA4 || {}).SPEAK_TYPES || {})[sp.part] || [];
-    if (fw.length) h += '<details class="frames"><summary class="textbtn">Answer frameworks for Part ' + sp.part + ' question types (' + fw.length + ')</summary>' + fw.map(function (f) { return '<div class="frame"><b>' + esc(f.t) + '</b><span>' + esc(f.how) + '</span><span class="muted small">e.g. ' + esc(f.ex) + '</span>' + (canSay() ? speakBtn(f.ex) : "") + '</div>'; }).join("") + '</details>';
+    if (fw.length) h += '<details class="frames"><summary class="textbtn">How to build your Part ' + sp.part + ' answer</summary>' + fw.map(function (f) { return '<div class="frame"><b>' + esc(f.t) + '</b><span>' + esc(f.how) + '</span><span class="muted small">e.g. ' + esc(f.ex) + '</span>' + (canSay() ? speakBtn(f.ex) : "") + '</div>'; }).join("") + '</details>';
     h += '</section>';
 
     // practice area
@@ -1374,7 +1476,7 @@
   function speakSecs() { var sp = ui.speak; if (sp.part === 2) return sp.phase === "talk" ? tElapsed("speak") : (sp.secs || 0); return tElapsed("speak"); }
   function speakStatsHtml(s, secs) {
     var wpm = secs > 15 ? Math.round(s.words / (secs / 60)) : null;
-    return '<span class="chip quiet">' + s.words + ' words</span>' + (wpm ? '<span class="chip' + (wpm < 100 ? " warn" : "") + '">' + wpm + ' words/min</span>' : "") + '<span class="chip' + (s.fillers > 3 ? " warn" : " quiet") + '">' + s.fillers + ' possible fillers</span>' + (s.rep.length ? '<span class="chip warn">Repeated: ' + esc(s.rep.join(", ")) + '</span>' : "");
+    return '<span class="chip quiet">' + s.words + ' words</span>' + (wpm ? '<span class="chip' + (wpm < 100 ? " warn" : "") + '">' + wpm + ' words/min</span>' : "") + '<span class="chip' + (s.fillers > 3 ? " warn" : " quiet") + '">' + s.fillers + ' filler words (um, like)</span>' + (s.rep.length ? '<span class="chip warn">Repeated: ' + esc(s.rep.join(", ")) + '</span>' : "");
   }
   function speakPrompt() {
     var sp = ui.speak;
@@ -1442,7 +1544,7 @@
     if (lazyState === "idle") { ensureLazy(); }
     var p = ui.practice, types = qtypes(p.kind), cur = p.kind === "reading" ? p.rtype : p.ltype;
     var h = '<section class="card"><h2>Reading and Listening drills</h2><div class="seg"><button data-act="pKind" data-k="reading" aria-pressed="' + (p.kind === "reading") + '">Reading</button><button data-act="pKind" data-k="listening" aria-pressed="' + (p.kind === "listening") + '">Listening</button></div>';
-    h += '<label class="field">Question type (' + types.length + ' official types)<select data-ch="' + (p.kind === "reading" ? "rtype" : "ltype") + '"><option value="mixed"' + (cur === "mixed" ? " selected" : "") + '>Mixed exam-style set (3 types)</option>' + types.map(function (t) { return '<option value="' + t.id + '"' + (t.id === cur ? " selected" : "") + '>' + esc(t.name) + '</option>'; }).join("") + '</select></label>';
+    h += '<label class="field">Question type (' + types.length + ' types)<select data-ch="' + (p.kind === "reading" ? "rtype" : "ltype") + '"><option value="mixed"' + (cur === "mixed" ? " selected" : "") + '>Mixed exam-style set (3 types)</option>' + types.map(function (t) { return '<option value="' + t.id + '"' + (t.id === cur ? " selected" : "") + '>' + esc(t.name) + '</option>'; }).join("") + '</select></label>';
     var tt = qtypeById(p.kind, cur);
     h += '<div class="tipbox"><b>' + esc(tt ? tt.name : "Mixed set") + '</b><span>' + esc(tt ? tt.tip : "Like the real test: one passage or recording with several question types. Read each instruction and word limit carefully.") + '</span></div>';
     if (lazyState === "loading") h += '<p class="note">Loading exercises…</p>';
@@ -1666,7 +1768,7 @@
   function drillScore(d) { var p = ui.practice; return allQs(d).filter(function (x) { return answerOk(x.q, p.answers[x.key], x.g); }).length; }
   function checkRow() {
     var p = ui.practice;
-    if (!p.checked) return p.blankWarn ? '<div class="notice card"><b>' + (p.blankWarn === 1 ? "1 question is" : p.blankWarn + " questions are") + ' still blank</b><div class="grid2"><button class="btn ghost" data-act="keepAnswering">Keep answering</button><button class="btn" data-act="checkAnyway">Check anyway</button></div></div>' : '<button class="btn wide big" data-act="checkDrill">Check answers</button>';
+    if (!p.checked) return p.blankWarn ? '<div class="notice card"><b>' + 'You have not answered ' + plural(p.blankWarn, "question") + '</b><div class="grid2"><button class="btn ghost" data-act="keepAnswering">Keep answering</button><button class="btn" data-act="checkAnyway">Check answers now</button></div></div>' : '<button class="btn wide big" data-act="checkDrill">Check answers</button>';
     var tot = allQs(p.data).length, sc = drillScore(p.data), wrong = tot - sc;
     if (p.data.test) { var tm = testMarks(p.data); tot = tm.tot; sc = tm.got; wrong = tot - sc; }
     var h = (p.data.test ? '<div class="bandbig"><b>Band ' + band(testBand(p.data.kind, sc, tot)) + '</b><span class="muted">estimated from a typical raw-score conversion · Academic ' + (p.data.kind === "reading" ? "Reading" : "Listening") + '</span></div>' : "") + '<div class="bandbig"><b>' + sc + '/' + tot + '</b><span class="muted">' + (wrong ? Math.round(100 * sc / Math.max(1, tot)) + '% correct' + ((p.answeredN || tot) > sc ? " · wrong answers saved to your mistake log" : " · blanks are not logged") : "Perfect score!") + '</span></div>';
@@ -1698,25 +1800,27 @@
   function viewProgress() {
     var pr = ui.progress, st = settings(), m = mocks();
     var h = '<section class="card"><h2>Band progress</h2>';
-    if (!m.length) h += '<p class="empty">Log your first mock test below to see your bands and your weakest skill.</p>';
+    if (!m.length) h += '<p class="empty">Take a mock exam, or add a result you already have, to see your bands and your weakest skill.</p>';
     else {
       var last = m[m.length - 1], ov = overallBand(last.L, last.R, last.W, last.S);
-      h += '<div class="bandbig"><b>' + band(ov) + '</b><span class="muted">latest overall (' + esc(short(last.date)) + ') · target ' + band(st.target) + '</span></div><div class="grid4">';
+      h += '<div class="bandbig"><b>' + band(ov) + '</b><span class="muted">latest estimate, ' + esc(short(last.date)) + (last.S == null ? ", without Speaking" : "") + '. Target ' + band(st.target) + '</span></div><div class="grid4">';
       SKILLS.forEach(function (s) {
+        if (last[s[0]] == null) { h += '<div class="tile"><b>–</b><span>' + s[1] + ', not tested</span></div>'; return; }
         var v = Number(last[s[0]]), gap = v - st.target;
         h += '<div class="tile' + (gap < 0 ? " alert" : "") + '"><b>' + band(v) + '</b><span>' + s[1] + (gap < 0 ? " · " + gap.toFixed(1) : " · on target") + '</span></div>';
       });
       h += '</div>' + bandChart(m, st);
     }
-    h += '</section>';
+    h += '<div class="row"><button class="btn' + (m.length ? " ghost" : "") + '" data-act="openMock">Take a mock exam</button><button class="btn ghost" data-act="toggleMockForm" aria-expanded="' + !!pr.mockOpen + '">' + (pr.mockOpen ? "Close the form" : "Add a mock result") + '</button></div></section>';
 
     // log mock
     var f = pr.form, live = overallBand(f.L, f.R, f.W, f.S);
-    h += '<section class="card"><h2>Log a mock test</h2><label class="field">Date<input type="date" data-in="mf_date" value="' + esc(f.date) + '"></label>';
-    h += '<div class="grid2"><label class="field">Listening correct (of 40)<input type="number" min="0" max="40" data-in="mf_Lraw" value="' + esc(f.Lraw) + '"></label><label class="field">Listening band<input type="number" step="0.5" min="0" max="9" data-in="mf_L" value="' + esc(f.L) + '"></label>';
-    h += '<label class="field">Reading correct (of 40)<input type="number" min="0" max="40" data-in="mf_Rraw" value="' + esc(f.Rraw) + '"></label><label class="field">Reading band<input type="number" step="0.5" min="0" max="9" data-in="mf_R" value="' + esc(f.R) + '"></label>';
-    h += '<label class="field">Writing band<input type="number" step="0.5" min="0" max="9" data-in="mf_W" value="' + esc(f.W) + '"></label><label class="field">Speaking band<input type="number" step="0.5" min="0" max="9" data-in="mf_S" value="' + esc(f.S) + '"></label></div>';
-    h += '<p class="note" id="mockLive">Overall: <b>' + band(live) + '</b>. Raw scores convert to bands with commonly used Academic tables; real tests vary slightly.</p><button class="btn" data-act="saveMock">Save mock test</button>';
+    if (pr.mockOpen || m.length) h += '<section class="card"><h2>' + (pr.mockOpen ? "Add a mock result" : "Your mock tests") + '</h2>';
+    if (pr.mockOpen) h += '<label class="field">Date<input type="date" data-in="mf_date" value="' + esc(f.date) + '"></label>';
+    if (pr.mockOpen) h += '<div class="grid2"><label class="field">Listening correct (of 40)<input type="number" min="0" max="40" data-in="mf_Lraw" value="' + esc(f.Lraw) + '"></label><label class="field">Listening band<input type="number" step="0.5" min="0" max="9" data-in="mf_L" value="' + esc(f.L) + '"></label>';
+    if (pr.mockOpen) h += '<label class="field">Reading correct (of 40)<input type="number" min="0" max="40" data-in="mf_Rraw" value="' + esc(f.Rraw) + '"></label><label class="field">Reading band<input type="number" step="0.5" min="0" max="9" data-in="mf_R" value="' + esc(f.R) + '"></label>';
+    if (pr.mockOpen) h += '<label class="field">Writing band<input type="number" step="0.5" min="0" max="9" data-in="mf_W" value="' + esc(f.W) + '"></label><label class="field">Speaking band (optional)<input type="number" step="0.5" min="0" max="9" data-in="mf_S" value="' + esc(f.S) + '"></label></div>';
+    if (pr.mockOpen) h += '<p class="note" id="mockLive">Overall: <b>' + band(live) + '</b>. Raw scores convert to bands with commonly used Academic tables; real tests vary slightly.</p><button class="btn" data-act="saveMock">Save result</button>';
     if (m.length) {
       h += '<div class="tablewrap"><table class="data"><thead><tr><th>Date</th><th>L</th><th>R</th><th>W</th><th>S</th><th>Overall</th><th></th></tr></thead><tbody>';
       m.slice().reverse().forEach(function (x) {
@@ -1724,12 +1828,12 @@
       });
       h += '</tbody></table></div>' + (ui.confirm && ui.confirm.key.indexOf("mock:") === 0 ? confirmBlock(ui.confirm.key, "Delete this mock test?") : "");
     }
-    h += '</section>';
+    if (pr.mockOpen || m.length) h += '</section>';
 
     // mistakes
     var ms = docsWithPrefix("m_").sort(function (a, b) { return a.date < b.date ? 1 : -1; });
     var filtered = ms.filter(function (x) { return pr.mfilter === "all" || x.skill === pr.mfilter; });
-    h += '<section class="card"><div class="row between"><h2>Mistake log (' + ms.length + ')</h2>' + (ms.length ? '<button class="btn ghost small" data-act="mQuiz">Quiz me</button>' : "") + '</div>';
+    h += '<section class="card"><div class="row between"><h2>My mistakes (' + ms.length + ')</h2>' + (ms.length ? '<button class="btn ghost small" data-act="mQuiz">Quiz me</button>' : "") + '</div>';
     if (pr.mquiz) {
       var mq = pr.mquiz;
       if (mq.i >= mq.items.length) h += '<div class="prompt">Done. Reviewing old mistakes is one of the fastest ways to stop repeating them.</div><button class="btn ghost small" data-act="mQuizEnd">Close quiz</button>';
@@ -1740,50 +1844,66 @@
     }
     var mf = pr.mform;
     h += '<details' + (pr.mformOpen ? " open" : "") + '><summary class="textbtn">Add a mistake</summary><div class="grid2" style="margin-top:8px"><label class="field">Skill<select data-ch="mf_skill">' + ["Listening", "Reading", "Writing", "Speaking", "Vocabulary"].map(function (s) { return '<option' + (s === mf.skill ? " selected" : "") + '>' + s + '</option>'; }).join("") + '</select></label><span></span></div><label class="field">What I did wrong<input type="text" data-in="mm_wrong" value="' + esc(mf.wrong) + '"></label><label class="field">Correct version<input type="text" data-in="mm_right" value="' + esc(mf.right) + '"></label><label class="field">Rule or note (optional)<input type="text" data-in="mm_note" value="' + esc(mf.note) + '"></label><button class="btn small" data-act="saveMistake" style="justify-self:start">Save mistake</button></details>';
-    h += '<label class="field">Show<select data-ch="mfilter"><option value="all">All skills</option>' + ["Listening", "Reading", "Writing", "Speaking", "Vocabulary"].map(function (s) { return '<option' + (s === pr.mfilter ? " selected" : "") + '>' + s + '</option>'; }).join("") + '</select></label>';
-    if (!filtered.length) h += '<p class="empty">Mistakes from drills and AI feedback land here automatically, or add your own.</p>';
+    if (ms.length) h += '<label class="field">Show<select data-ch="mfilter"><option value="all">All skills</option>' + ["Listening", "Reading", "Writing", "Speaking", "Vocabulary"].map(function (s) { return '<option' + (s === pr.mfilter ? " selected" : "") + '>' + s + '</option>'; }).join("") + '</select></label>';
+    if (!filtered.length) h += '<p class="empty">Wrong answers from exercises are saved here for you. You can also add your own.</p>';
     if (!pr.mquiz) filtered.slice(0, pr.mAll ? 200 : 10).forEach(function (x) {
       h += '<div class="mistake"><div class="row between"><span class="note">' + esc(x.skill) + ' · ' + esc(short(x.date)) + (x.source ? " · " + esc(x.source) : "") + '</span><button class="iconbtn sm" data-act="delMistake" data-id="' + esc(x.id) + '" aria-label="Delete mistake">✕</button></div>' + confirmBlock("mistake:" + x.id, "Delete this mistake?") + '<span class="o" style="color:var(--bad)">' + esc(x.wrong) + '</span><span style="color:var(--good);font-weight:600">' + esc(x.right) + '</span>' + (x.note ? '<span class="muted small">' + esc(x.note) + '</span>' : "") + '</div>';
     });
     if (filtered.length > 10 && !pr.mAll) h += '<button class="btn ghost wide" data-act="mAll">Show all (' + filtered.length + ')</button>';
     h += '</section>';
 
-    // settings
-    h += '<section class="card"><h2>Settings</h2><div class="grid2"><label class="field">Weekly holiday<select data-ch="set_holiday">' + WD.map(function (d, i) { return '<option value="' + i + '"' + (+st.holiday === i ? " selected" : "") + '>' + ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][i] + '</option>'; }).join("") + '</select></label>';
+    return h;
+  }
+
+  // ---------------- SETTINGS ----------------
+  function viewSettings() {
+    var pr = ui.progress, st = settings(), h;
+    var opt = function (list, cur) { return list.map(function (o) { return '<option value="' + o[0] + '"' + (String(cur) === String(o[0]) ? " selected" : "") + '>' + o[1] + '</option>'; }).join(""); };
+    h = '<section class="card"><h2>Your plan</h2><div class="grid2">';
     h += '<label class="field">Exam date<input type="date" data-ch="set_exam" value="' + esc(st.exam) + '"></label>';
-    h += '<label class="field">Target band<select data-ch="set_target">' + [6, 6.5, 7, 7.5, 8].map(function (b) { return '<option value="' + b + '"' + (+st.target === b ? " selected" : "") + '>' + band(b) + '</option>'; }).join("") + '</select></label>';
-    h += '<label class="field">Stretch goal<select data-ch="set_stretch">' + [6.5, 7, 7.5, 8, 8.5].map(function (b) { return '<option value="' + b + '"' + (+st.stretch === b ? " selected" : "") + '>' + band(b) + '</option>'; }).join("") + '</select></label>';
+    h += '<label class="field">Target band<select data-ch="set_target">' + opt(BANDS.map(function (b) { return [b, band(b)]; }), +st.target) + '</select></label>';
+    h += '<label class="field">Normal study day<select data-ch="set_daytype">' + opt([["tired", "30 min"], ["normal", "1–2 hours"], ["good", "2–3 hours"]], st.dayType || "normal") + '</select></label>';
+    h += '<label class="field">Long study day<select data-ch="set_holiday">' + opt([[-1, "None"]].concat(["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map(function (d, i) { return [i, d]; })), +st.holiday) + '</select></label>';
+    h += '<label class="field">Higher goal (optional)<select data-ch="set_stretch">' + opt([[0, "None"]].concat(BANDS.slice(2).map(function (b) { return [b, band(b)]; })), +st.stretch || 0) + '</select></label></div>';
+    h += (st.exam ? '<button class="textbtn" data-act="clearExam">Remove the exam date</button>' : "") + '<p class="note">On your long study day, the plan gives you a full mock exam.</p>';
+    h += '<label class="choice"><input type="checkbox" data-ch="set_apps"' + (st.apps ? " checked" : "") + '> <span>Also plan my university applications<span class="note block">Adds tasks such as emailing professors and writing your statement of purpose. After your exam date, they replace the IELTS tasks.</span></span></label></section>';
+
+    h += '<section class="card"><h2>Flashcards</h2><div class="grid2"><label class="field">New words a day<select data-ch="set_new">' + opt([5, 10, 15, 20, 30].map(function (b) { return [b, b]; }), +st.newPerDay) + '</select></label>';
+    h += '<label class="field">Cards in one session<select data-ch="set_sess">' + opt([5, 8, 10, 12, 15].map(function (b) { return [b, b]; }), sessSize()) + '</select></label>';
+    h += '<label class="field">Example sentences<select data-ch="set_exl">' + opt([["both", "Basic and advanced"], ["b", "Basic only"], ["a", "Advanced only"]], st.exLevel || "both") + '</select></label></div></section>';
+
+    h += '<section class="card"><h2>Voice</h2><div class="grid2">';
     if (!TTS && "speechSynthesis" in window) {
       var evs = englishVoices();
       h += '<label class="field">Voice<select data-ch="set_voice"><option value="">Automatic: clearest available' + (evs[0] ? " (" + esc(evs[0].name) + ")" : "") + '</option>' + evs.slice(0, 25).map(function (v) { return '<option value="' + esc(v.name) + '"' + (st.voiceName === v.name ? " selected" : "") + '>' + esc(v.name) + ' · ' + esc(v.lang) + (v.localService ? "" : " · online") + '</option>'; }).join("") + '</select></label>';
     }
-    h += '<label class="field">Speaking speed<select data-ch="set_rate">' + [[0.8, "Slow"], [0.9, "A little slow"], [0.95, "Clear (default)"], [1, "Normal"], [1.1, "Fast (test speed)"]].map(function (o) { return '<option value="' + o[0] + '"' + ((+st.voiceRate || 0.95) === o[0] ? " selected" : "") + '>' + o[1] + '</option>'; }).join("") + '</select></label>';
-    h += '<button class="btn ghost small" data-act="testVoice">▶ Test the voice</button>';
+    h += '<label class="field">Speaking speed<select data-ch="set_rate">' + [[0.8, "Slow"], [0.9, "A little slow"], [0.95, "Clear (default)"], [1, "Normal"], [1.1, "Fast (test speed)"]].map(function (o) { return '<option value="' + o[0] + '"' + ((+st.voiceRate || 0.95) === o[0] ? " selected" : "") + '>' + o[1] + '</option>'; }).join("") + '</select></label></div>';
+    h += '<button class="btn ghost" data-act="testVoice">▶ Test the voice</button>';
     if (!TTS) h += '<details><summary class="textbtn">Get a clearer voice on your phone</summary><p class="note"><b>Android:</b> Settings → Accessibility (or System → Languages) → Text-to-speech output → Speech Services by Google → ⚙ → Install voice data → English (United Kingdom) → pick a voice and download it. Then choose it above.</p><p class="note"><b>iPhone/iPad:</b> Settings → Accessibility → Spoken Content → Voices → English → download an “Enhanced” or “Premium” voice (e.g. Serena or Daniel).</p><p class="note"><b>Windows/Chrome desktop:</b> voices marked “Online (Natural)” or “Google UK English” are the clearest when you have internet.</p></details>';
-    h += '<label class="field">Cards per review session<select data-ch="set_sess">' + [5, 8, 10, 12, 15].map(function (b) { return '<option value="' + b + '"' + (sessSize() === b ? " selected" : "") + '>' + b + '</option>'; }).join("") + '</select></label>';
-    h += '<label class="field">Example sentences<select data-ch="set_exl">' + [["both", "Basic and advanced"], ["b", "Basic only"], ["a", "Advanced only"]].map(function (o) { return '<option value="' + o[0] + '"' + ((st.exLevel || "both") === o[0] ? " selected" : "") + '>' + o[1] + '</option>'; }).join("") + '</select></label>';
-    h += '<label class="field">New flashcards per day<select data-ch="set_new">' + [5, 10, 15, 20, 30].map(function (b) { return '<option value="' + b + '"' + (+st.newPerDay === b ? " selected" : "") + '>' + b + '</option>'; }).join("") + '</select></label></div><p class="note">After the exam date, the Today routine switches to application tasks.</p></section>';
+    h += '</section>';
 
     // AI settings (installed app only)
     if (!window.claude) {
       var kc = keyCfg(), af = pr.ai || (pr.ai = { provider: (kc && kc.provider) || "openrouter", key: "" });
-      h += '<section class="card"><h2>AI settings (online)</h2><p class="note">' + (kc ? (navigator.onLine ? "AI is on: " : "AI is set up but you’re offline: ") + (kc.provider === "anthropic" ? "Anthropic" : "OpenRouter") + " key ending " + esc(kc.key.slice(-4)) + "." : "Add an API key to use essay marking, speaking feedback and new drills in this app when you’re online.") + '</p>';
+      h += '<section class="card"><h2>AI marking (optional)</h2><p class="note">' + (kc ? (navigator.onLine ? "AI is on: " : "AI is set up but you’re offline: ") + (kc.provider === "anthropic" ? "Anthropic" : "OpenRouter") + " key ending " + esc(kc.key.slice(-4)) + "." : "AI can mark your essays, give speaking feedback and make new exercises. It needs internet and your own API key. You don’t need it for anything else in this app.") + '</p>';
       h += '<div class="grid2"><label class="field">Provider<select data-ch="ai_provider"><option value="openrouter"' + (af.provider === "openrouter" ? " selected" : "") + '>OpenRouter</option><option value="anthropic"' + (af.provider === "anthropic" ? " selected" : "") + '>Anthropic (Claude API)</option></select></label><span></span></div>';
       h += '<label class="field">API key<input type="password" autocomplete="off" data-in="ai_key" value="' + esc(af.key) + '" placeholder="' + (kc ? "Saved: paste a new key to replace it" : (af.provider === "anthropic" ? "sk-ant-…" : "sk-or-…")) + '"></label>';
       h += '<div class="row"><button class="btn small" data-act="aiSaveKey">Save key</button>' + (kc ? '<button class="btn ghost small" data-act="aiTest"' + (ui.busy ? " disabled" : "") + '>Test</button><button class="btn danger small" data-act="aiRemoveKey">Remove key</button>' : "") + '</div>' + busyBlock("aiTest");
-      h += '<p class="note">Your key is stored only on this phone, never on GitHub. Each AI request is charged to your API account, roughly a few US cents for an essay marking [estimate]. Set a monthly spending limit in your provider’s dashboard. Marking uses Claude Sonnet 5.5; quick tasks use Claude Haiku 5.5.</p></section>';
+      h += '<p class="note">Your key is saved only on this device and is sent only to the provider you choose. Your API account is charged for each request, so set a monthly spending limit with the provider. Don’t save a key on a shared phone or computer.</p></section>';
     }
 
     // backup
     var lastB = 0; try { lastB = +localStorage.getItem("ielts-last-backup") || 0; } catch (e) {}
-    h += '<section class="card"><h2>Backup and offline use</h2>' + (!window.claude ? '<p class="note">' + (persisted === true ? "✓ Storage is protected: the phone won’t clear your progress to free space." : persisted === false ? "Storage isn’t protected yet. Install the app to the home screen so the phone keeps your data." : "") + ' Last backup: ' + (lastB ? Math.round((Date.now() - lastB) / 864e5) + " days ago" : "never") + '.</p>' : "") + (!canSay() || (!TTS && !hasLocalVoice()) ? '<p class="note">Pronunciation offline: install an English voice in your phone settings (Android: Settings → Text-to-speech → Google → Install voice data → English UK).</p>' : "") + '<button class="btn ghost wide" data-act="downloadBackup">Save backup file</button><p class="note">' + (window.claude ? "Your progress saves to your Claude account." : "This offline copy saves on this device only.") + ' To move progress between the Claude version and the offline app, tap Copy backup on one, then Restore on the other. Restoring merges: nothing is lost.</p>' + (installEvt ? '<button class="btn" data-act="installApp">Install as an app</button>' : "") + '<div class="grid2"><button class="btn ghost" data-act="copyBackup">Copy backup</button><button class="btn ghost" data-act="showRestore">Restore from backup</button></div>';
+    h += '<section class="card"><h2>Backup</h2>' + (!window.claude ? '<p class="note">' + (persisted === true ? "✓ Storage is protected: the phone won’t clear your progress to free space." : persisted === false ? "Storage isn’t protected yet. Install the app to the home screen so the phone keeps your data." : "") + ' Last backup: ' + (lastB ? Math.round((Date.now() - lastB) / 864e5) + " days ago" : "never") + '.</p>' : "") + (!canSay() || (!TTS && !hasLocalVoice()) ? '<p class="note">Pronunciation offline: install an English voice in your phone settings (Android: Settings → Text-to-speech → Google → Install voice data → English UK).</p>' : "") + '<button class="btn ghost wide" data-act="downloadBackup">Save backup file</button><p class="note">' + (window.claude ? "Your progress saves to your Claude account." : "Your progress is saved only on this device. To move to another phone, save a backup here and restore it there. Restoring adds to what is already there.") + '</p>' + installHelp() + '<div class="grid2"><button class="btn ghost" data-act="copyBackup">Copy backup</button><button class="btn ghost" data-act="showRestore">Restore from backup</button></div>';
     if (pr.backupText) h += '<textarea rows="4" readonly aria-label="Backup text">' + esc(pr.backupText) + '</textarea><p class="note">Copying was blocked here. Select the text above and copy it yourself.</p>';
     if (pr.restoring) h += '<p class="note" id="restoreProg">Restoring ' + esc(pr.restoring) + '…</p>';
     if (pr.restore) h += '<label class="btn ghost wide filebtn">Choose backup file (.json)<input type="file" accept=".json,application/json" data-ch="restoreFile" hidden></label><p class="note center">or paste the backup text</p><textarea rows="4" data-in="restoreText" placeholder="Paste a backup here" aria-label="Backup to restore">' + esc(pr.restoreText) + '</textarea><button class="btn" data-act="doRestore">Restore (adds to what you have)</button>';
-    return h + '</section>';
+    h += '</section><section class="card"><h2>About</h2><p class="note">IELTS Prep Tracker is a free, independent study tool. It is not connected to or approved by the owners of IELTS. Every band score here is an estimate.</p><div class="row"><button class="btn ghost small" data-act="go" data-tab="help">How it works</button></div></section>';
+    return h;
   }
   function bandChart(m, st) {
-    var W = 360, H = 200, L = 28, R = 10, Tp = 14, B = 26, lo = 4, hi = 9;
+    var W = 360, H = 200, L = 28, R = 10, Tp = 14, B = 26, hi = 9;
+    var lo = Math.max(0, Math.min(4, Math.floor(Math.min.apply(null, m.map(function (r) { var o = overallBand(r.L, r.R, r.W, r.S); return o == null ? 4 : o; })))));
     var x = function (i) { return L + (m.length === 1 ? (W - L - R) / 2 : i * (W - L - R) / (m.length - 1)); };
     var y = function (v) { return Tp + (hi - v) / (hi - lo) * (H - Tp - B); };
     var s = '<div class="chart"><svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Overall band by mock test">';
@@ -1802,6 +1922,30 @@
     return s + '</svg></div>';
   }
 
+  // Results that other parts of the app keep in their own storage. They belong in the backup too.
+  var EXTRA_KEYS = ["ielts-pro-cdmocks", "ielts-pro-mistakes", "ielts-pro-mistake-mastered", "ielts-pro-studyplan", "ielts-pro-speaking", "ielts-pro-writing-history"];
+  function readExtra(k) { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } }
+  function backupData() {
+    var extra = {}; EXTRA_KEYS.forEach(function (k) { var v = readExtra(k); if (v) extra[k] = v; });
+    return JSON.stringify({ app: "ielts-tracker", v: 2, at: new Date().toISOString(), docs: S.docs, extra: extra });
+  }
+  function restoreExtra(extra) {
+    var n = 0;
+    EXTRA_KEYS.forEach(function (k) {
+      var theirs = extra && extra[k], mine = readExtra(k), out = null;
+      if (!theirs || typeof theirs !== "object") return;
+      if (!mine) out = theirs;
+      else if (Array.isArray(mine) && Array.isArray(theirs)) {
+        var seen = {}; mine.forEach(function (x) { seen[(x && x.id) || JSON.stringify(x)] = 1; });
+        var add = theirs.filter(function (x) { return x && !seen[x.id || JSON.stringify(x)]; });
+        if (add.length) out = mine.concat(add).sort(function (a, b) { var d = String(a.date || "") < String(b.date || "") ? -1 : 1; return k === "ielts-pro-mistakes" ? d : -d; });
+      } else if (k === "ielts-pro-mistake-mastered" && mine.mastered && theirs.mastered) out = Object.assign({}, mine, { mastered: Object.assign({}, theirs.mastered, mine.mastered) });
+      else if (k === "ielts-pro-studyplan") out = Object.assign({}, mine, { completedLog: Object.assign({}, theirs.completedLog, mine.completedLog) });
+      if (out && JSON.stringify(out) !== JSON.stringify(mine)) { try { localStorage.setItem(k, JSON.stringify(out)); n++; } catch (e) {} }
+    });
+    return n;
+  }
+
   // ================= actions =================
   var ACT = {
     go: function (el) { location.hash = el.getAttribute("data-tab"); },
@@ -1814,6 +1958,27 @@
     dayPrev: function () { ui.sel = addDays(ui.sel, -1); render(); },
     dayNext: function () { ui.sel = addDays(ui.sel, 1); render(); },
     dayToday: function () { ui.sel = today(); render(); },
+    openMock: function () { if (window.CDMock && window.CDMock.open) window.CDMock.open(); else location.hash = "#practice"; },
+    guideDone: function () { setSettings({ guideDone: true }); render(); },
+    helpLang: function (el) { ui.helpLang = el.getAttribute("data-v"); render(); },
+    copyLink: function () {
+      var url = location.href.split("#")[0], fail = function () { toast("Copy this link: " + url); };
+      try { navigator.clipboard.writeText(url).then(function () { toast("Link copied. Paste it into your browser."); }, fail); } catch (e) { fail(); }
+    },
+    wBand: function (el) { ui.welcome.target = +el.getAttribute("data-v"); render(); },
+    wTime: function (el) { ui.welcome.dayType = el.getAttribute("data-v"); render(); },
+    wDone: function () {
+      var w = ui.welcome;
+      if (!w.noDate && !w.exam) { w.error = "Choose your exam date, or tick “I don’t have a date yet”."; render(); return; }
+      if (!w.noDate && w.exam < today()) { w.error = "That date has passed. Choose a date from today onwards."; render(); return; }
+      setSettings({ exam: w.noDate ? "" : w.exam, target: w.target, dayType: w.dayType, welcomed: true, guideDone: false });
+      ui.welcome = null; render(); window.scrollTo(0, 0);
+    },
+    // the old timestamp lets a backup restored later win over these untouched defaults
+    wSkip: function () { put("settings", Object.assign(settings(), { v: 2, welcomed: true, guideDone: false, updated: "" })); render(); window.scrollTo(0, 0); },
+    wRestore: function () { ui.welcomeLater = true; ui.progress.restore = true; location.hash = "#settings"; setTimeout(function () { var el = view.querySelector(".filebtn"); if (el) el.scrollIntoView({ block: "center" }); }, 80); },
+    clearExam: function () { setSettings({ exam: "" }); toast("Exam date removed."); render(); },
+    toggleMockForm: function () { ui.progress.mockOpen = !ui.progress.mockOpen; render(); },
     todayReview: function () { location.hash = "#cards"; setTimeout(function () { ACT.startReview(); }, 30); },
     pickDay: function (el) { ui.sel = el.getAttribute("data-day"); render(); var db = view.querySelector(".datebar"); if (db && db.scrollIntoView) db.scrollIntoView({ block: "start", behavior: "smooth" }); },
     setType: function (el) { var r = dayRec(ui.sel); r.type = el.getAttribute("data-type"); writeDay(ui.sel, r); render(); },
@@ -2116,7 +2281,7 @@
         };
         mr.start(1000); REC.timer = setInterval(recTick, 500); render();
         if (ui.speak.part === 2 && ui.speak.phase !== "talk") toast("Tip: start the 1-minute prep first, then record your 2-minute talk.");
-      }).catch(function () { REC.err = "Microphone access was blocked. Allow the microphone for this site (in the Claude app it may not be available; use the offline app)."; render(); });
+      }).catch(function () { REC.err = "The microphone is blocked. Allow it for this site in your browser settings, then try again."; render(); });
     },
     recStop: function () { recStop(); },
     recAgain: function () { ui.confirm = { key: "recAgain", run: function () { setTimeout(ACT.recStart, 0); } }; render(); },
@@ -2233,18 +2398,18 @@
     // progress
     saveMock: function () {
       var f = ui.progress.form;
-      if (overallBand(f.L, f.R, f.W, f.S) === null) { toast("Enter all four bands (or raw scores for Listening and Reading)."); return; }
-      var badB = ["L", "R", "W", "S"].filter(function (k) { var v = +f[k]; return !(v >= 1 && v <= 9 && (v * 2) % 1 === 0); });
+      if (overallBand(f.L, f.R, f.W, f.S) === null) { toast("Enter Listening, Reading and Writing. Speaking is optional."); return; }
+      var badB = ["L", "R", "W", "S"].filter(function (k) { if (k === "S" && f.S === "") return false; var v = +f[k]; return !(v >= 1 && v <= 9 && (v * 2) % 1 === 0); });
       if (badB.length) { toast("Bands must be 1–9 in half steps (e.g. 6.5). Check: " + badB.map(function (k) { return { L: "Listening", R: "Reading", W: "Writing", S: "Speaking" }[k]; }).join(", ") + "."); return; }
-      var m = get("mocks"), list = ((m && m.list) || []).concat([{ id: uid(), date: f.date || today(), L: +f.L, R: +f.R, W: +f.W, S: +f.S }]);
-      put("mocks", { list: list, updated: new Date().toISOString() });
+      var m = get("mocks"), list = ((m && m.list) || []).concat([{ id: uid(), date: f.date || today(), L: +f.L, R: +f.R, W: +f.W, S: f.S === "" ? null : +f.S }]);
+      put("mocks", { list: list, removed: (m && m.removed) || [], updated: new Date().toISOString() });
       if ((f.date || today()) === today()) autoTick(["mock"]);
       ui.progress.form = { date: today(), L: "", R: "", W: "", S: "", Lraw: "", Rraw: "" };
       toast("Mock test saved."); render();
     },
     delMock: function (el) {
       var id = el.getAttribute("data-id");
-      ui.confirm = { key: "mock:" + id, run: function () { var m = get("mocks"); put("mocks", { list: ((m && m.list) || []).filter(function (x) { return x.id !== id; }), updated: new Date().toISOString() }); } };
+      ui.confirm = { key: "mock:" + id, run: function () { var m = get("mocks"); put("mocks", { list: ((m && m.list) || []).filter(function (x) { return x.id !== id; }), removed: ((m && m.removed) || []).concat([id]), updated: new Date().toISOString() }); } };
       render();
     },
     saveMistake: function () {
@@ -2260,7 +2425,7 @@
     mQuizEnd: function () { ui.progress.mquiz = null; render(); },
     snoozeBackup: function () { try { localStorage.setItem("ielts-last-backup", String(Date.now() - 7 * 864e5)); } catch (e) {} render(); },
     downloadBackup: function () {
-      var text = JSON.stringify({ app: "ielts-tracker", v: 2, at: new Date().toISOString(), docs: S.docs });
+      var text = backupData();
       try {
         var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
         a.download = "ielts-backup-" + today() + ".json"; document.body.appendChild(a); a.click(); a.remove();
@@ -2268,7 +2433,7 @@
       } catch (e) { ui.progress.backupText = text; render(); }
     },
     copyBackup: function () {
-      var text = JSON.stringify({ app: "ielts-tracker", v: 2, at: new Date().toISOString(), docs: S.docs }); markBackup();
+      var text = backupData(); markBackup();
       try {
         navigator.clipboard.writeText(text).then(function () { toast("Backup copied. Paste it into a note or email to yourself."); }, function () { ui.progress.backupText = text; render(); });
       } catch (e) { ui.progress.backupText = text; render(); }
@@ -2279,12 +2444,12 @@
       var o; try { o = JSON.parse(ui.progress.restoreText); } catch (e) { toast("That doesn’t look like a backup."); return; }
       if (!o || !o.docs) { toast("That doesn’t look like a backup."); return; }
       var ids = Object.keys(o.docs).filter(function (k) { var m = mergeDoc(k, S.docs[k], o.docs[k]); return m !== null; });
-      var i = 0, gap = window.claude ? 60 : 0;
+      var i = 0, gap = window.claude ? 60 : 0, extraN = restoreExtra(o.extra);
       ui.progress.restoring = ids.length ? "0 of " + ids.length : "";
       (function step() {
         var batch = gap ? 1 : 200;
         while (batch-- > 0 && i < ids.length) { var k = ids[i++]; var m = mergeDoc(k, S.docs[k], o.docs[k]); if (m) put(k, m); }
-        if (i >= ids.length) { ui.progress.restoring = ""; toast(ids.length ? "Restored and merged " + ids.length + " items." : "Nothing new in this backup: you’re up to date."); render(); return; }
+        if (i >= ids.length) { ui.progress.restoring = ""; migrateSettings(); ui.welcomeLater = false; toast(ids.length || extraN ? "Your backup is restored." : "Nothing new in this backup. You’re up to date."); render(); return; }
         ui.progress.restoring = i + " of " + ids.length; var rp = $("restoreProg"); if (rp) rp.textContent = "Restoring " + ui.progress.restoring + "…";
         setTimeout(step, gap);
       })();
@@ -2324,6 +2489,7 @@
     if (k === "mocks" || k === "drills") {
       var seen = {}, list = [];
       (mine.list || []).concat(theirs.list || []).forEach(function (x) { var key = x.id || (x.date + x.kind + x.type + x.score); if (!seen[key]) { seen[key] = 1; list.push(x); } });
+      if (k === "mocks") { var gone = (mine.removed || []).concat(theirs.removed || []); return { list: list, removed: gone, updated: new Date().toISOString() }; }
       return { list: list, updated: new Date().toISOString() };
     }
     if ((theirs.updated || "") > (mine.updated || "")) return theirs;
@@ -2334,11 +2500,14 @@
     var saved = get("mocks"), list = ((saved && saved.list) || []).slice(), changed = false;
     records.forEach(function (record) {
       if (!record || record.mode !== "full" || !record.listening || !record.reading || !record.writing) return;
-      var scores = [record.listening.band, record.reading.band, record.writing.band, record.speaking].map(Number);
-      if (scores.some(function (value) { return !isFinite(value) || value <= 0 || value > 9; })) return;
+      var scores = [record.listening.band, record.reading.band, record.writing.band].map(Number);
+      // older records used 0 for "not answered", so only count a real 0 from the current version
+      if (scores.some(function (value) { return !isFinite(value) || value < 0 || value > 9 || (value === 0 && !(record.v >= 2)); })) return;
+      var sp = record.speaking == null || !(Number(record.speaking) > 0) ? null : Number(record.speaking);
+      if (((saved && saved.removed) || []).indexOf("cd_" + record.id) !== -1) return;
       var date = String(record.date || "").slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
-      var mock = { id: "cd_" + record.id, date: date, L: scores[0], R: scores[1], W: scores[2], S: scores[3], source: "CD IELTS" };
+      var mock = { id: "cd_" + record.id, date: date, L: scores[0], R: scores[1], W: scores[2], S: sp, source: "CD IELTS" };
       var index = list.findIndex(function (item) { return item.id === mock.id; });
       if (index >= 0 && JSON.stringify(list[index]) === JSON.stringify(mock)) return;
       if (index >= 0) list[index] = mock;
@@ -2347,9 +2516,9 @@
       if (date === today()) autoTick(["mock"]);
     });
     if (changed) {
-      put("mocks", { list: list, updated: new Date().toISOString() });
-      if (ui.tab === "today" || ui.tab === "progress") softRender();
+      put("mocks", { list: list, removed: (saved && saved.removed) || [], updated: new Date().toISOString() });
     }
+    if (ui.tab === "today" || ui.tab === "progress" || ui.tab === "practice") softRender();
   });
   function resultFor(kind) {
     if (kind === "essay") return ui.write.result;
@@ -2518,7 +2687,11 @@
     }
     else if (k === "ai_provider") { ui.progress.ai = ui.progress.ai || {}; ui.progress.ai.provider = v; render(); }
     else if (k === "set_holiday") { setSettings({ holiday: +v }); render(); }
-    else if (k === "set_exam") { if (/^\d{4}-\d{2}-\d{2}$/.test(v)) { setSettings({ exam: v }); render(); } }
+    else if (k === "set_exam") { if (/^20\d{2}-\d{2}-\d{2}$/.test(v)) { setSettings({ exam: v, welcomed: true }); render(); } }
+    else if (k === "set_daytype") { setSettings({ dayType: v }); render(); }
+    else if (k === "set_apps") { setSettings({ apps: !!el.checked }); render(); }
+    else if (k === "w_exam") { ui.welcome.exam = v; ui.welcome.error = ""; }
+    else if (k === "w_nodate") { ui.welcome.noDate = !!el.checked; ui.welcome.error = ""; render(); }
     else if (k === "set_target") { setSettings({ target: +v }); render(); }
     else if (k === "set_stretch") { setSettings({ stretch: +v }); render(); }
     else if (k === "set_new") { setSettings({ newPerDay: +v }); render(); }
@@ -2646,7 +2819,7 @@
       softRender();
   }
   var installEvt = null;
-  window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); installEvt = e; if (ui.tab === "progress") softRender(); });
+  window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); installEvt = e; if (ui.tab === "settings" || ui.tab === "help") softRender(); });
   if ("serviceWorker" in navigator && !window.claude && (location.protocol === "https:" || location.hostname === "localhost")) {
     var hadCtrl = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register("sw.js").then(function (reg) { try { if (navigator.onLine) reg.update().catch(function () {}); } catch (e) {} }).catch(function () {});
@@ -2660,6 +2833,8 @@
   window.addEventListener("online", function () { softRender(); });
   window.addEventListener("offline", function () { softRender(); });
   loadLocal();
+  if (!window.claude) migrateSettings();
+  window.IELTSApp = { settings: settings, setSettings: function (p) { setSettings(p); render(); }, isWelcome: function () { return ui.tab === "today" && needsWelcome(); }, hasAI: function () { return !!AI; } };
   route();
 
   (async function connect() {
@@ -2678,7 +2853,7 @@
       setSync("Connecting to your account…");
       var db = await use("db"), user = await use("user");
       var id = user ? await user.id() : null;
-      if (!db || !id) { setSync("Saved on this device"); return; }
+      if (!db || !id) { setSync("Saved on this device"); accountChecked = true; migrateSettings(); softRender(); return; }
       var col = db.collection("data/users/" + id);
       var timer = setTimeout(function () { setSync("Can’t reach your account yet. Your work is saved on this device."); }, 10000);
       col.onSnapshot(function (snap) {
@@ -2691,6 +2866,7 @@
           else { var data = ch.doc.data(); if (data) S.docs[did] = JSON.parse(JSON.stringify(data)); }
         });
         saveLocal();
+        if (!snap.metadata.fromCache && !accountChecked) { accountChecked = true; migrateSettings(); }
         if (!snap.metadata.fromCache) { clearTimeout(timer); setSync("Saved to your account · syncs across your devices"); }
         if (first) {
           // push anything that only exists on this device (e.g. made before signing in)
@@ -2698,7 +2874,7 @@
           Object.keys(S.docs).filter(function (k) { return !inCloud[k]; }).slice(0, 200).forEach(function (k, n) { setTimeout(function () { put(k, S.docs[k]); }, 150 * n); });
         }
         softRender();
-      }, function () { clearTimeout(timer); S.cloud = null; setSync("Saved on this device"); });
+      }, function () { clearTimeout(timer); S.cloud = null; accountChecked = true; migrateSettings(); setSync("Saved on this device"); softRender(); });
     } catch (e) { setSync("Saved on this device"); }
   })();
 })();

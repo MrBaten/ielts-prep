@@ -1,4 +1,4 @@
-/* cd-mock.js — Computer-Delivered IELTS Full Mock Exam & Overall Band Calculator */
+/* cd-mock.js — on-screen full mock exam with an estimated band. Not affiliated with IELTS. */
 (function () {
 "use strict";
 var OVERLAY_ID = "cdMockOverlay";
@@ -6,6 +6,8 @@ var STYLE_ID = "cdMockStyles";
 var HISTORY_KEY = "ielts-pro-cdmocks";
 var MISTAKES_KEY = "ielts-pro-mistakes";
 var DRAFTS_KEY = "ielts-pro-cdmock-drafts";
+// Section lengths in seconds. The timers and every "how long" sentence use these.
+var DUR = { listening: 30 * 60, review: 2 * 60, reading: 60 * 60, writing: 60 * 60 };
 var FALLBACK_LISTENING_BANDS = [
 [39, 9.0], [37, 8.5], [35, 8.0], [32, 7.5], [30, 7.0],
 [26, 6.5], [23, 6.0], [18, 5.5], [16, 5.0], [13, 4.5],
@@ -72,46 +74,50 @@ ttsVoiceName: "",
 showTranscript: false,
 result: null,
 overrideWriting: null,
-overrideSpeaking: 6.5,
+overrideSpeaking: null,
 reviewTab: "listening",
-reviewFilter: "all" // all | wrong | flagged
+reviewFilter: "all", // all | wrong | flagged
+navOpen: false,
+returnFocus: null,
+renderedView: "",
+renderedScreen: ""
 };
 var observerTimer = null;
 var draftTimer = null;
+var pendingDraft = null;
 function injectStyles() {
 if (document.getElementById(STYLE_ID)) return;
 var style = document.createElement("style");
 style.id = STYLE_ID;
 style.textContent = [
-".cd-launch-chip{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;border:1px solid var(--accent,#2563eb);background:var(--accent,#2563eb);color:#ffffff;font-weight:700;font-size:13px;cursor:pointer;line-height:1.2;transition:filter .15s,transform .12s;}",
-".cd-launch-chip:hover{filter:brightness(1.08);transform:translateY(-1px);}",
 ".cd-launch-practice{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;margin:0 0 16px;border-radius:12px;background:var(--accent-soft,rgba(37,99,235,.1));border:1px solid var(--accent,#2563eb);color:var(--ink,#0f172a);}",
 ".cd-launch-practice h3{margin:0 0 4px;font-size:16px;}",
 ".cd-launch-practice p{margin:0;font-size:13px;color:var(--muted,#64748b);}",
-"#cdMockOverlay{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;background:var(--bg,#f8fafc);color:var(--ink,#0f172a);font-family:inherit;overflow:hidden;}",
-"#cdMockOverlay[data-contrast='dark']{--bg:#0b0f19;--surface:#111827;--surface-2:#1f2937;--ink:#f8fafc;--muted:#94a3b8;--line:#334155;--accent:#60a5fa;--accent-soft:rgba(96,165,250,.18);--good:#4ade80;--warn:#fbbf24;--bad:#f87171;}",
+"#cdMockOverlay{position:fixed;inset:0;z-index:9500;display:flex;flex-direction:column;background:var(--bg,#f8fafc);color:var(--ink,#0f172a);font-family:inherit;overflow:hidden;}",
+"#cdMockOverlay[data-contrast='dark']{--bg:#0e1411;--surface:#161f1a;--surface-2:#1a251f;--ink:#e7eee9;--muted:#9bada2;--line:#2a3630;--accent:#4fc48c;--accent-ink:#0b1510;--accent-soft:#1b3127;--good:#4fc48c;--warn:#e0a457;--bad:#ef8a78;--warn-soft:#33281a;--bad-soft:#3a2420;color-scheme:dark;}",
+"#cdMockOverlay[data-contrast='light']{--bg:#f3f5f3;--surface:#ffffff;--surface-2:#f7f9f7;--ink:#15201a;--muted:#5a6961;--line:#d9e1db;--accent:#1b7a53;--accent-ink:#ffffff;--accent-soft:#e1f1e8;--good:#1b7a53;--warn:#8f5512;--bad:#b3402f;--warn-soft:#fbefdf;--bad-soft:#f8e4e0;color-scheme:light;}",
 "#cdMockOverlay[data-font='sm'] .cd-body{font-size:14px;}",
 "#cdMockOverlay[data-font='md'] .cd-body{font-size:16px;}",
 "#cdMockOverlay[data-font='lg'] .cd-body{font-size:18.5px;}",
 ".cd-topbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 16px;background:var(--surface,#ffffff);border-bottom:2px solid var(--line,#e2e8f0);flex-shrink:0;}",
 ".cd-topbar-left{display:flex;align-items:center;gap:10px;min-width:0;}",
-".cd-brand{font-weight:800;font-size:14px;letter-spacing:.02em;padding:4px 9px;border-radius:6px;background:var(--accent,#2563eb);color:#ffffff;white-space:nowrap;}",
+".cd-brand{font-weight:800;font-size:14px;letter-spacing:.02em;padding:4px 9px;border-radius:6px;background:var(--accent,#2563eb);color:var(--accent-ink,#ffffff);white-space:nowrap;}",
 ".cd-title{font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:36vw;}",
 ".cd-topbar-center{display:flex;align-items:center;gap:8px;}",
 ".cd-timer{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums;font-weight:800;font-size:16px;padding:5px 12px;border-radius:8px;background:var(--surface-2,#f1f5f9);border:1px solid var(--line,#e2e8f0);}",
-".cd-timer.cd-warn{background:rgba(217,119,6,.16);border-color:var(--warn,#d97706);color:var(--warn,#d97706);}",
-".cd-timer.cd-danger{background:rgba(220,38,38,.16);border-color:var(--bad,#dc2626);color:var(--bad,#dc2626);animation:cdPulse 1s infinite;}",
+".cd-timer.cd-warn{background:var(--warn-soft,#fbefdf);border-color:var(--warn,#d97706);color:var(--warn,#d97706);}",
+".cd-timer.cd-danger{background:var(--bad-soft,#f8e4e0);border-color:var(--bad,#dc2626);color:var(--bad,#dc2626);animation:cdPulse 1s infinite;}",
 "@keyframes cdPulse{0%,100%{opacity:1;}50%{opacity:.65;}}",
 ".cd-topbar-right{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}",
 ".cd-btn{appearance:none;border:1px solid var(--line,#e2e8f0);background:var(--surface,#ffffff);color:var(--ink,#0f172a);border-radius:8px;padding:6px 11px;font-size:13px;font-weight:600;cursor:pointer;line-height:1.3;transition:background .15s,border-color .15s;}",
 ".cd-btn:hover{border-color:var(--accent,#2563eb);background:var(--accent-soft,rgba(37,99,235,.08));}",
 ".cd-btn:disabled{opacity:.5;cursor:not-allowed;}",
-".cd-btn-primary{background:var(--accent,#2563eb);color:#ffffff;border-color:var(--accent,#2563eb);}",
+".cd-btn-primary{background:var(--accent,#2563eb);color:var(--accent-ink,#ffffff);border-color:var(--accent,#2563eb);}",
 ".cd-btn-primary:hover{filter:brightness(1.08);background:var(--accent,#2563eb);}",
 ".cd-btn-danger{color:var(--bad,#dc2626);border-color:var(--bad,#dc2626);}",
-".cd-btn-danger:hover{background:rgba(220,38,38,.1);}",
-".cd-btn-active{background:var(--accent,#2563eb);color:#ffffff;border-color:var(--accent,#2563eb);}",
-".cd-btn-flag.cd-flagged{background:rgba(217,119,6,.16);border-color:var(--warn,#d97706);color:var(--warn,#d97706);}",
+".cd-btn-danger:hover{background:var(--bad-soft,#f8e4e0);}",
+".cd-btn-active{background:var(--accent,#2563eb);color:var(--accent-ink,#ffffff);border-color:var(--accent,#2563eb);}",
+".cd-btn-flag.cd-flagged{background:var(--warn-soft,#fbefdf);border-color:var(--warn,#d97706);color:var(--warn,#d97706);}",
 ".cd-font-group{display:inline-flex;border:1px solid var(--line,#e2e8f0);border-radius:8px;overflow:hidden;}",
 ".cd-font-group .cd-btn{border:none;border-radius:0;padding:5px 8px;border-right:1px solid var(--line,#e2e8f0);}",
 ".cd-font-group .cd-btn:last-child{border-right:none;}",
@@ -133,7 +139,7 @@ style.textContent = [
 ".cd-select:focus,.cd-input:focus,.cd-textarea:focus{outline:none;border-color:var(--accent,#2563eb);}",
 ".cd-tabs{display:flex;align-items:center;gap:6px;padding:8px 16px;background:var(--surface-2,#f1f5f9);border-bottom:1px solid var(--line,#e2e8f0);flex-wrap:wrap;flex-shrink:0;}",
 ".cd-tab{padding:6px 12px;border-radius:8px;border:1px solid var(--line,#e2e8f0);background:var(--surface,#ffffff);color:var(--ink,#0f172a);font-size:13px;font-weight:600;cursor:pointer;}",
-".cd-tab.cd-tab-active{background:var(--accent,#2563eb);color:#ffffff;border-color:var(--accent,#2563eb);}",
+".cd-tab.cd-tab-active{background:var(--accent,#2563eb);color:var(--accent-ink,#ffffff);border-color:var(--accent,#2563eb);}",
 ".cd-audio-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 16px;background:var(--surface,#ffffff);border-bottom:1px solid var(--line,#e2e8f0);flex-shrink:0;}",
 ".cd-audio-status{font-size:12.5px;color:var(--muted,#64748b);margin-left:auto;}",
 ".cd-transcript-box{margin:0 0 14px;padding:12px 14px;background:var(--surface-2,#f1f5f9);border:1px solid var(--line,#e2e8f0);border-radius:10px;max-height:220px;overflow-y:auto;font-size:13.5px;line-height:1.55;white-space:pre-wrap;}",
@@ -151,10 +157,10 @@ style.textContent = [
 ".cd-qitem{padding:10px 12px;border:1px solid var(--line,#e2e8f0);border-radius:8px;margin-bottom:10px;background:var(--bg,#f8fafc);transition:border-color .15s;}",
 ".cd-qitem.cd-q-active{border-color:var(--accent,#2563eb);box-shadow:0 0 0 2px var(--accent-soft,rgba(37,99,235,.15));}",
 ".cd-qhead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:8px;}",
-".cd-qnum{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:24px;padding:0 6px;border-radius:6px;background:var(--accent,#2563eb);color:#ffffff;font-weight:700;font-size:12px;flex-shrink:0;}",
+".cd-qnum{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:24px;padding:0 6px;border-radius:6px;background:var(--accent,#2563eb);color:var(--accent-ink,#ffffff);font-weight:700;font-size:12px;flex-shrink:0;}",
 ".cd-qprompt{flex:1;line-height:1.45;}",
 ".cd-flag-mini{background:none;border:1px solid var(--line,#e2e8f0);border-radius:6px;padding:2px 6px;font-size:12px;cursor:pointer;color:var(--muted,#64748b);}",
-".cd-flag-mini.cd-flagged{border-color:var(--warn,#d97706);color:var(--warn,#d97706);background:rgba(217,119,6,.12);}",
+".cd-flag-mini.cd-flagged{border-color:var(--warn,#d97706);color:var(--warn,#d97706);background:var(--warn-soft,#fbefdf);}",
 ".cd-opts{display:flex;flex-direction:column;gap:6px;}",
 ".cd-opt-label{display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;border:1px solid transparent;}",
 ".cd-opt-label:hover{background:var(--surface-2,#f1f5f9);border-color:var(--line,#e2e8f0);}",
@@ -173,7 +179,7 @@ style.textContent = [
 ".cd-nav-tiles{display:flex;flex-wrap:wrap;gap:4px;flex:1;min-width:200px;}",
 ".cd-tile{position:relative;min-width:28px;height:28px;padding:0 5px;border-radius:6px;border:1px solid var(--line,#e2e8f0);background:var(--surface-2,#f1f5f9);color:var(--ink,#0f172a);font-size:12px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;}",
 ".cd-tile.cd-answered{background:var(--accent-soft,rgba(37,99,235,.16));border-color:var(--accent,#2563eb);color:var(--accent,#2563eb);}",
-".cd-tile.cd-current{background:var(--accent,#2563eb);color:#ffffff;border-color:var(--accent,#2563eb);}",
+".cd-tile.cd-current{background:var(--accent,#2563eb);color:var(--accent-ink,#ffffff);border-color:var(--accent,#2563eb);}",
 ".cd-tile.cd-flagged::after{content:'\\2691';position:absolute;top:-5px;right:-4px;font-size:10px;color:var(--warn,#d97706);background:var(--surface,#ffffff);border-radius:50%;line-height:1;padding:1px;}",
 ".cd-results{max-width:980px;margin:0 auto;display:flex;flex-direction:column;gap:16px;}",
 ".cd-band-hero{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;padding:18px 20px;border-radius:14px;background:var(--accent-soft,rgba(37,99,235,.1));border:2px solid var(--accent,#2563eb);}",
@@ -184,12 +190,70 @@ style.textContent = [
 ".cd-rev-table{width:100%;border-collapse:collapse;font-size:13.5px;}",
 ".cd-rev-table th,.cd-rev-table td{border-bottom:1px solid var(--line,#e2e8f0);padding:8px 10px;text-align:left;vertical-align:top;}",
 ".cd-rev-table th{background:var(--surface-2,#f1f5f9);font-weight:700;}",
-".cd-pill-ok{display:inline-block;padding:2px 7px;border-radius:999px;background:rgba(22,163,74,.14);color:var(--good,#16a34a);font-weight:700;font-size:12px;}",
-".cd-pill-bad{display:inline-block;padding:2px 7px;border-radius:999px;background:rgba(220,38,38,.14);color:var(--bad,#dc2626);font-weight:700;font-size:12px;}",
+".cd-pill-ok{display:inline-block;padding:2px 7px;border-radius:999px;background:var(--accent-soft,#e1f1e8);color:var(--good,#16a34a);font-weight:700;font-size:12px;}",
+".cd-pill-bad{display:inline-block;padding:2px 7px;border-radius:999px;background:var(--bad-soft,#f8e4e0);color:var(--bad,#dc2626);font-weight:700;font-size:12px;}",
 ".cd-modal-backdrop{position:fixed;inset:0;z-index:10020;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:16px;}",
 ".cd-modal{background:var(--surface,#ffffff);color:var(--ink,#0f172a);border:1px solid var(--line,#e2e8f0);border-radius:12px;max-width:420px;width:100%;padding:18px 20px;box-shadow:0 16px 40px rgba(0,0,0,.28);}",
 ".cd-modal h3{margin:0 0 8px;}",
-".cd-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px;}"
+".cd-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px;}",
+"#cdMockOverlay{height:100vh;height:100dvh;}",
+"#cdMockOverlay h2,#cdMockOverlay h3{overflow-wrap:anywhere;}",
+"#cdMockOverlay .cd-btn,#cdMockOverlay .cd-tab,#cdMockOverlay .cd-select,#cdMockOverlay input.cd-input,#cdMockPracticeBtn .cd-btn{min-height:44px;}",
+"#cdMockOverlay .cd-font-group .cd-btn,#cdMockOverlay .cd-btn{min-width:44px;}",
+"#cdMockOverlay .cd-gap-input{min-height:40px;}",
+"#cdMockOverlay .cd-flag-mini{min-width:44px;min-height:40px;flex-shrink:0;}",
+"#cdMockOverlay .cd-opt-label{min-height:40px;align-items:center;}",
+"#cdMockOverlay .cd-opt-label input{width:20px;height:20px;flex-shrink:0;accent-color:var(--accent);}",
+"#cdMockOverlay .cd-select,#cdMockOverlay .cd-input,#cdMockOverlay .cd-gap-input,#cdMockOverlay .cd-textarea{border-color:var(--muted);font-size:16px;}",
+"#cdMockOverlay .cd-field .cd-select{max-width:100%;min-width:0;}",
+"#cdMockOverlay .cd-field{min-width:0;}",
+"#cdMockOverlay .cd-form-grid{grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));}",
+"#cdMockOverlay .passage{font-size:inherit;display:block;}",
+"#cdMockOverlay .hl-btn,#cdMockOverlay .hl-toolbar button{min-height:40px;}",
+"#cdMockOverlay :is(button,input,select,textarea,[tabindex]):focus-visible,#cdMockPracticeBtn button:focus-visible{outline:3px solid var(--accent);outline-offset:2px;}",
+"#cdMockOverlay .cd-title:focus:not(:focus-visible){outline:none;}",
+".cd-sr{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}",
+".cd-topbar .cd-topbar-left{flex:1 1 0;}",
+"#cdMockOverlay .cd-title{margin:0;font-family:inherit;font-size:15px;max-width:none;min-width:0;}",
+".cd-exit{order:2;}",
+".cd-intro ul{margin:8px 0;padding-left:20px;line-height:1.6;}",
+".cd-intro p{margin:8px 0 0;line-height:1.6;}",
+".cd-history{list-style:none;margin:0;padding:0;}",
+".cd-history li{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px;}",
+".cd-nav-tiles{max-height:100px;overflow-y:auto;padding:5px;}",
+"#cdMockOverlay .cd-tile{min-width:40px;height:40px;}",
+".cd-tile.cd-flagged::after{top:1px;right:1px;}",
+"#cdMockOverlay .cd-nav-toggle{display:none;}",
+".cd-modal{max-height:90vh;overflow-y:auto;}",
+".cd-modal-actions{flex-wrap:wrap;}",
+"@media (max-width:860px){",
+"  .cd-brand{display:none;}",
+"  #cdMockOverlay .hl-toolbar{padding:6px 8px;gap:6px;}",
+"  #cdMockOverlay .hl-toolbar-title{display:none;}",
+"  .cd-topbar{padding:8px 10px;gap:8px;}",
+"  .cd-topbar .cd-exit{order:0;}",
+"  .cd-topbar-right{order:1;flex:1 1 100%;}",
+"  .cd-tabs{padding:6px 8px;}",
+"  #cdMockOverlay .cd-tabs .cd-tab,#cdMockOverlay .cd-audio-bar .cd-btn{padding-left:9px;padding-right:9px;}",
+"  #cdMockOverlay .cd-audio-bar .cd-select{padding-left:4px;padding-right:2px;}",
+"  .cd-audio-bar{padding:6px 10px;gap:6px;}",
+"  .cd-audio-status{margin-left:0;flex:1 1 100%;}",
+"  .cd-scroll,.cd-pane{padding:12px;}",
+"  .cd-navbar{padding:6px 10px;gap:8px;justify-content:space-between;}",
+"  #cdMockOverlay .cd-nav-toggle{display:inline-block;flex:1;}",
+"  .cd-nav-tiles{display:none;order:-1;flex:1 1 100%;min-width:0;max-height:32vh;}",
+"  .cd-nav-tiles.cd-nav-open{display:grid;grid-template-columns:repeat(auto-fill,minmax(40px,1fr));gap:6px;}",
+"  .cd-writing-wrap{grid-template-rows:minmax(0,2fr) minmax(0,3fr);}",
+"  .cd-writing-editor textarea{min-height:110px;}",
+"  .cd-outline-table{font-size:.82em;}",
+"  .cd-outline-table th,.cd-outline-table td{padding:5px 4px;overflow-wrap:anywhere;}",
+"  .cd-rev-table thead{display:none;}",
+"  .cd-rev-table,.cd-rev-table tbody,.cd-rev-table tr,.cd-rev-table td{display:block;width:100%;box-sizing:border-box;}",
+"  .cd-rev-table tr{border-bottom:2px solid var(--line);padding:8px 0;}",
+"  .cd-rev-table td{border:0;padding:2px 0;overflow-wrap:anywhere;}",
+"  .cd-rev-table td::before{content:attr(data-label) ': ';font-weight:700;color:var(--muted);}",
+"}",
+"@media (prefers-reduced-motion:reduce){.cd-timer.cd-danger{animation:none;}}"
 ].join("\n");
 document.head.appendChild(style);
 }
@@ -205,6 +269,41 @@ var s = Math.max(0, Math.floor(sec));
 var m = Math.floor(s / 60);
 var r = s % 60;
 return (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r;
+}
+function formatDuration(sec) {
+var mins = Math.round(sec / 60);
+var h = Math.floor(mins / 60);
+var m = mins % 60;
+var parts = [];
+if (h) parts.push(h + (h === 1 ? " hour" : " hours"));
+if (m) parts.push(m + " minutes");
+return parts.join(" ");
+}
+function modeDuration(mode) {
+var l = DUR.listening + DUR.review;
+if (mode === "listening") return l;
+if (mode === "reading") return DUR.reading;
+if (mode === "writing") return DUR.writing;
+return l + DUR.reading + DUR.writing;
+}
+function inExam() {
+return state.screen === "listening" || state.screen === "reading" || state.screen === "writing";
+}
+function announce(msg) {
+var root = document.getElementById(OVERLAY_ID);
+var live = root && root.querySelector(".cd-live");
+if (live) live.textContent = msg;
+}
+function flushDraft() {
+clearTimeout(draftTimer);
+if (!pendingDraft) return;
+var drafts = loadJson(DRAFTS_KEY, {});
+drafts[pendingDraft.key] = pendingDraft.value;
+saveJson(DRAFTS_KEY, drafts);
+pendingDraft = null;
+state.draftSavedAt = Date.now();
+var st = document.getElementById("cdDraftStatus");
+if (st) st.textContent = "Saved " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 function roundIeltsBand(avg) {
 if (typeof avg !== "number" || isNaN(avg)) return 0;
@@ -313,16 +412,16 @@ if (list.length > 0) { state.loadingData = false; state.dataLoadError = ""; retu
 state.loadingData = true;
 state.dataLoadError = "";
 return loadScriptOnce("data6.js")
-.then(function (ok) { if (!ok) throw new Error("Could not load data6.js."); return loadScriptOnce("data7.js"); })
+.then(function (ok) { if (!ok) throw new Error("load failed"); return loadScriptOnce("data7.js"); })
 .then(function (ok) {
-if (!ok) throw new Error("Could not load data7.js.");
+if (!ok) throw new Error("load failed");
 var tests = getTestsArray();
-if (!tests.length) throw new Error("No IELTS tests were found after loading the test data.");
+if (!tests.length) throw new Error("no tests");
 state.loadingData = false;
 return tests;
 }).catch(function (err) {
 state.loadingData = false;
-state.dataLoadError = err && err.message ? err.message : "The IELTS test data could not be loaded.";
+state.dataLoadError = "Check your internet connection, then press Try again.";
 throw err;
 });
 }
@@ -698,7 +797,7 @@ function updateAudioStatusUi() {
 var el = document.querySelector("#cdMockOverlay .cd-audio-status");
 if (!el) return;
 if (!window.speechSynthesis) {
-el.textContent = "SpeechSynthesis unavailable — use Transcript fallback.";
+el.textContent = "This browser cannot read aloud. Press Show text and read the recording.";
 return;
 }
 if (state.ttsPlaying && !state.ttsPaused) {
@@ -706,7 +805,7 @@ el.textContent = "Playing sentence " + Math.min(state.ttsIdx + 1, state.ttsSente
 } else if (state.ttsPaused) {
 el.textContent = "Paused (" + Math.min(state.ttsIdx + 1, state.ttsSentences.length) + " / " + state.ttsSentences.length + ")";
 } else {
-el.textContent = "Audio ready";
+el.textContent = "Press Play to hear this section.";
 }
 }
 function stopTimer() {
@@ -722,6 +821,8 @@ updateTimerDisplay();
 state.timerId = setInterval(function () {
 state.secondsLeft--;
 updateTimerDisplay();
+if (state.secondsLeft === 300) announce("5 minutes left.");
+if (state.secondsLeft === 60) announce("1 minute left.");
 if (state.secondsLeft <= 0) {
 stopTimer();
 if (typeof onExpire === "function") onExpire();
@@ -731,8 +832,7 @@ if (typeof onExpire === "function") onExpire();
 function updateTimerDisplay() {
 var el = document.querySelector("#cdMockOverlay .cd-timer");
 if (!el) return;
-var prefix = state.screen === "listening" && state.listeningReviewPhase ? "Review " : "";
-el.textContent = "\u23F1 " + prefix + formatTime(state.secondsLeft);
+el.textContent = formatTime(state.secondsLeft);
 el.classList.remove("cd-warn", "cd-danger");
 if (state.secondsLeft <= 60) {
 el.classList.add("cd-danger");
@@ -776,8 +876,11 @@ state.stageIndex = 0;
 enterStage(state.stages[0]);
 }
 function enterStage(stageName) {
+flushDraft();
+removeModal("finish");
 stopTts();
 stopTimer();
+state.navOpen = false;
 state.screen = stageName;
 state.activePartIdx = 0;
 state.activeQNum = 1;
@@ -786,31 +889,26 @@ state.showTranscript = false;
 if (stageName === "listening") {
 var idxL = extractQuestionsIndex(state.listeningTest);
 if (idxL.ordered.length) state.activeQNum = idxL.ordered[0].num;
-startTimer(30 * 60, function () {
-state.listeningReviewPhase = true;
-stopTts();
-startTimer(2 * 60, advanceStage);
-renderOverlay();
-});
+startTimer(DUR.listening, advanceStage);
 } else if (stageName === "reading") {
 var idxR = extractQuestionsIndex(state.readingTest);
 if (idxR.ordered.length) state.activeQNum = idxR.ordered[0].num;
-startTimer(60 * 60, advanceStage);
+startTimer(DUR.reading, advanceStage);
 } else if (stageName === "writing") {
-startTimer(60 * 60, advanceStage);
+startTimer(DUR.writing, advanceStage);
 }
 renderOverlay();
 }
 function advanceStage() {
+flushDraft();
+removeModal("finish");
 stopTts();
 stopTimer();
 if (state.screen === "listening" && !state.listeningReviewPhase) {
 state.listeningReviewPhase = true;
-startTimer(2 * 60, function () {
-state.listeningReviewPhase = true;
-advanceStage();
-});
+startTimer(DUR.review, advanceStage);
 renderOverlay();
+announce("You now have 2 minutes to check your Listening answers.");
 return;
 }
 state.stageIndex++;
@@ -949,6 +1047,14 @@ if (linkingCount >= 6) score += 0.7;
 else if (linkingCount >= 3) score += 0.4;
 else if (linkingCount >= 1) score += 0.15;
 var band = roundIeltsBand(Math.max(3.5, Math.min(8.5, score)));
+// copied or repeated text, and very short answers, cannot earn a high estimate
+var distinct = {};
+wordsLower.forEach(function (w) { distinct[w] = true; });
+var variety = wordsLower.length ? Object.keys(distinct).length / wordsLower.length : 0;
+if (wc <= 20) band = Math.min(band, 1);
+else if (wc >= 50 && variety < 0.1) band = Math.min(band, 1);
+else if (wc >= 50 && variety < 0.2) band = Math.min(band, 2.5);
+else if (wc >= 50 && variety < 0.3) band = Math.min(band, 4);
 return {
 words: wc,
 paragraphs: paragraphs,
@@ -975,16 +1081,17 @@ var vals = [];
 if (res.listening) vals.push(res.listening.band);
 if (res.reading) vals.push(res.reading.band);
 var wBand = state.overrideWriting != null ? Number(state.overrideWriting) : (res.writing ? res.writing.band : null);
-if (wBand != null && !isNaN(wBand) && wBand > 0) vals.push(wBand);
+if (wBand != null && !isNaN(wBand)) vals.push(wBand);
 var sBand = state.overrideSpeaking != null ? Number(state.overrideSpeaking) : null;
-if (sBand != null && !isNaN(sBand) && sBand > 0) vals.push(sBand);
+if (sBand != null && !isNaN(sBand)) vals.push(sBand);
 if (!vals.length) return 0;
 var sum = vals.reduce(function (a, b) { return a + b; }, 0);
 return roundIeltsBand(sum / vals.length);
 }
 function logWrongAnswersToMistakes(graded) {
 if (!graded || !Array.isArray(graded.items)) return;
-var wrong = graded.items.filter(function (it) { return !it.correct; });
+// unanswered questions are not mistakes to practise
+var wrong = graded.items.filter(function (it) { return !it.correct && String(it.userAnswer || "").trim() !== ""; });
 if (!wrong.length) return;
 var existing = loadJson(MISTAKES_KEY, []);
 if (!Array.isArray(existing)) existing = [];
@@ -1013,11 +1120,27 @@ saveJson(MISTAKES_KEY, existing);
 function publishExamHistory(records) {
 window.dispatchEvent(new CustomEvent("ielts:cdmock-history", { detail: records }));
 }
+function typeBreakdown(res) {
+var map = {};
+[res.listening, res.reading].forEach(function (g) {
+if (!g || !Array.isArray(g.items)) return;
+g.items.forEach(function (it) {
+if (String(it.userAnswer || "").trim() === "") return;
+var k = g.skill + "|" + it.qType;
+if (!map[k]) map[k] = { skill: g.skill, qtype: it.qType, correct: 0, total: 0 };
+map[k].total++;
+if (it.correct) map[k].correct++;
+});
+});
+return Object.keys(map).map(function (k) { return map[k]; });
+}
 function saveExamHistory(res) {
 var history = loadJson(HISTORY_KEY, []);
 if (!Array.isArray(history)) history = [];
 var record = {
 id: res.id,
+v: 2,
+breakdown: typeBreakdown(res),
 date: new Date().toISOString(),
 mode: state.mode,
 durationSec: Math.round((Date.now() - state.startedAt) / 1000),
@@ -1051,7 +1174,8 @@ listening: lRes,
 reading: rRes,
 writing: wRes
 };
-state.overrideWriting = wRes ? wRes.band : 6.5;
+state.overrideWriting = wRes ? wRes.band : null;
+state.overrideSpeaking = null;
 state.reviewTab = lRes ? "listening" : (rRes ? "reading" : "writing");
 state.reviewFilter = "all";
 state.screen = "results";
@@ -1064,7 +1188,7 @@ return esc(str).replace(/\[(\d+)\]|___(\d+)___/g, function (_, n1, n2) {
 var rawNum = Number(n1 || n2);
 var qNum = (Array.isArray(slotNums) && rawNum >= 1 && rawNum <= slotNums.length) ? slotNums[rawNum - 1] : rawNum;
 var val = answersMap[qNum] || "";
-return '<input type="text" class="cd-gap-input" data-cd-q="' + qNum + '" data-cd-type="outline" placeholder="Q' + qNum + '" value="' + esc(val) + '" aria-label="Question ' + qNum + '">';
+return '<input type="text" class="cd-gap-input" data-cd-q="' + qNum + '" data-cd-type="outline" placeholder="' + qNum + '" autocomplete="off" autocapitalize="off" value="' + esc(val) + '" aria-label="Question ' + qNum + '">';
 });
 }
 var html = "";
@@ -1116,10 +1240,10 @@ var html =
 '<div class="cd-qhead">' +
 '<span class="cd-qnum">Q' + esc(labelNum) + "</span>" +
 '<div class="cd-qprompt">' + esc(prompt) + "</div>" +
-'<button type="button" class="cd-flag-mini' + (isFlagged ? " cd-flagged" : "") + '" data-cd-flag="' + primary + '" title="Flag for review">&#9873;</button>' +
+'<button type="button" class="cd-flag-mini' + (isFlagged ? " cd-flagged" : "") + '" data-cd-flag="' + primary + '" aria-pressed="' + isFlagged + '" aria-label="Flag question ' + esc(labelNum) + ' to check later" title="Flag to check later">&#9873;</button>' +
 "</div>";
 if (qType === "radio") {
-html += '<div class="cd-opts">';
+html += '<div class="cd-opts" role="radiogroup" aria-label="' + esc("Question " + labelNum + ": " + prompt) + '">';
 for (var i = 0; i < options.length; i++) {
 var opt = options[i];
 var optVal = typeof opt === "object" ? (opt.value || opt.key || opt.label || String(i)) : String(opt);
@@ -1136,7 +1260,7 @@ html += "</div>";
 var maxSel = qObj.max || qObj.limit || (Array.isArray(qObj.answer) ? qObj.answer.length : (nums.length > 1 ? nums.length : 2));
 var selectedArr = Array.isArray(curVal) ? curVal : [];
 html += '<div class="cd-muted" style="margin-bottom:6px;">Select up to <strong>' + maxSel + "</strong> (" + selectedArr.length + "/" + maxSel + " selected)</div>";
-html += '<div class="cd-opts">';
+html += '<div class="cd-opts" role="group" aria-label="' + esc("Question " + labelNum + ": " + prompt) + '">';
 for (var c = 0; c < options.length; c++) {
 var cOpt = options[c];
 var cVal = typeof cOpt === "object" ? (cOpt.value || cOpt.key || cOpt.label || String(c)) : String(cOpt);
@@ -1151,8 +1275,8 @@ html +=
 }
 html += "</div>";
 } else if (qType === "select") {
-html += '<select class="cd-select" data-cd-q="' + primary + '" data-cd-type="select">';
-html += '<option value="">— Select answer —</option>';
+html += '<select class="cd-select" data-cd-q="' + primary + '" data-cd-type="select" aria-label="' + esc("Answer for question " + labelNum) + '">';
+html += '<option value="">Choose an answer</option>';
 for (var s = 0; s < options.length; s++) {
 var sOpt = options[s];
 var sVal = typeof sOpt === "object" ? (sOpt.value || sOpt.key || sOpt.label || String(s)) : String(sOpt);
@@ -1161,13 +1285,13 @@ html += '<option value="' + esc(sVal) + '"' + (String(curVal || "") === sVal ? "
 }
 html += "</select>";
 } else {
-html += '<input type="text" class="cd-input" data-cd-q="' + primary + '" data-cd-type="text" placeholder="Type your answer..." value="' + esc(curVal || "") + '">';
+html += '<input type="text" class="cd-input" data-cd-q="' + primary + '" data-cd-type="text" aria-label="' + esc("Answer for question " + labelNum) + '" placeholder="Type your answer" autocomplete="off" autocapitalize="off" spellcheck="false" value="' + esc(curVal || "") + '">';
 }
 html += "</div>";
 return html;
 }
 function renderPartQuestionsHtml(part, answersMap, flagsMap, qIndexMap) {
-if (!part) return '<p class="cd-muted">No questions available for this section.</p>';
+if (!part) return '<p class="cd-muted">There are no questions in this section.</p>';
 var html = "";
 if (Array.isArray(part.groups)) {
 for (var g = 0; g < part.groups.length; g++) {
@@ -1238,7 +1362,7 @@ if (Array.isArray(obj.maps) && obj.maps.length) {
 out += obj.maps.map(function (mp) {
 var mTitle = mp.title || mp.year || mp.label || "Map";
 var mItems = Array.isArray(mp.features || mp.items || mp.zones) ? (mp.features || mp.items || mp.zones) : [];
-return "<div style='margin:8px 0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;'><strong>" + esc(mTitle) + "</strong>" +
+return "<div style='margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;'><strong>" + esc(mTitle) + "</strong>" +
 (mItems.length ? "<ul style='margin:4px 0 0;padding-left:18px;line-height:1.55;'>" + mItems.map(function (it) { return "<li>" + esc(typeof it === "string" ? it : (it.label || it.name || it.text || JSON.stringify(it))) + "</li>"; }).join("") + "</ul>" : "") +
 "</div>";
 }).join("");
@@ -1261,48 +1385,80 @@ html += '<ul style="line-height:1.6;padding-left:20px;">' + bullets.map(function
 return html;
 }
 function getHeaderTitle() {
-if (state.screen === "lobby") return "Computer-Delivered IELTS Mock Exam";
-if (state.screen === "results") return "Mock Exam Results & Official Overall Band";
+if (state.screen === "lobby") return "Full mock exam";
+if (state.screen === "results") return "Your results";
 var stageLabel = state.screen.charAt(0).toUpperCase() + state.screen.slice(1);
-var suffix = state.stages.length > 1 ? " (Stage " + (state.stageIndex + 1) + " of " + state.stages.length + ")" : "";
-if (state.screen === "listening" && state.listeningTest) {
-return stageLabel + ": " + (state.listeningTest.title || "Test") + suffix;
+return stageLabel + (state.stages.length > 1 ? " (" + (state.stageIndex + 1) + " of " + state.stages.length + ")" : "");
 }
-if (state.screen === "reading" && state.readingTest) {
-return stageLabel + ": " + (state.readingTest.title || "Test") + suffix;
-}
-return stageLabel + suffix;
+function isDarkNow() {
+if (state.contrast !== "default") return state.contrast === "dark";
+var chosen = document.documentElement.getAttribute("data-theme");
+if (chosen) return chosen === "dark";
+return !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
 }
 function renderTopbarHtml() {
-var inExam = state.screen === "listening" || state.screen === "reading" || state.screen === "writing";
 var showFlag = state.screen === "listening" || state.screen === "reading";
 var flagsMap = state.screen === "listening" ? state.listeningFlags : state.readingFlags;
 var isFlagged = showFlag && !!flagsMap[state.activeQNum];
+var sizes = [["sm", "A-", "Small text"], ["md", "A", "Normal text"], ["lg", "A+", "Large text"]];
 return (
 '<header class="cd-topbar">' +
 '<div class="cd-topbar-left">' +
-'<span class="cd-brand">CD IELTS</span>' +
-'<span class="cd-title" title="' + esc(getHeaderTitle()) + '">' + esc(getHeaderTitle()) + "</span>" +
+'<span class="cd-brand">Mock exam</span>' +
+'<h2 class="cd-title" tabindex="-1">' + esc(getHeaderTitle()) + "</h2>" +
 "</div>" +
-'<div class="cd-topbar-center">' +
-(inExam ? '<div class="cd-timer" role="timer" aria-live="off">\u23F1 ' + formatTime(state.secondsLeft) + "</div>" : "") +
-"</div>" +
+(inExam() ? '<div class="cd-timer" role="timer" aria-live="off" aria-label="Time left">' + formatTime(state.secondsLeft) + "</div>" : "") +
 '<div class="cd-topbar-right">' +
 '<div class="cd-font-group" role="group" aria-label="Text size">' +
-'<button type="button" class="cd-btn' + (state.fontSize === "sm" ? " cd-btn-active" : "") + '" data-cd-font="sm">A-</button>' +
-'<button type="button" class="cd-btn' + (state.fontSize === "md" ? " cd-btn-active" : "") + '" data-cd-font="md">A</button>' +
-'<button type="button" class="cd-btn' + (state.fontSize === "lg" ? " cd-btn-active" : "") + '" data-cd-font="lg">A+</button>' +
+sizes.map(function (z) {
+return '<button type="button" class="cd-btn' + (state.fontSize === z[0] ? " cd-btn-active" : "") + '" data-cd-font="' + z[0] + '" aria-label="' + z[2] + '" aria-pressed="' + (state.fontSize === z[0]) + '">' + z[1] + "</button>";
+}).join("") +
 "</div>" +
-'<button type="button" class="cd-btn' + (state.contrast === "dark" ? " cd-btn-active" : "") + '" data-cd-act="toggle-contrast">' + (state.contrast === "dark" ? "Light Mode" : "High Contrast") + "</button>" +
-(showFlag ? '<button type="button" class="cd-btn cd-btn-flag' + (isFlagged ? " cd-flagged" : "") + '" data-cd-act="toggle-flag">&#9873; ' + (isFlagged ? "Flagged Q" + state.activeQNum : "Review / Flag") + "</button>" : "") +
-'<button type="button" class="cd-btn cd-btn-danger" data-cd-act="exit">Exit Exam</button>' +
+'<button type="button" class="cd-btn" data-cd-act="toggle-contrast">' + (isDarkNow() ? "Light mode" : "Dark mode") + "</button>" +
+(showFlag ? '<button type="button" class="cd-btn cd-btn-flag' + (isFlagged ? " cd-flagged" : "") + '" data-cd-act="toggle-flag" aria-pressed="' + isFlagged + '">' + flagButtonText(isFlagged) + "</button>" : "") +
 "</div>" +
+'<button type="button" class="cd-btn cd-exit' + (inExam() ? " cd-btn-danger" : "") + '" data-cd-act="exit">' + (inExam() ? "Leave exam" : "Close") + "</button>" +
 "</header>"
 );
 }
+function flagButtonText(isFlagged) {
+return "&#9873; " + (isFlagged ? "Unflag Q" : "Flag Q") + state.activeQNum;
+}
+function questionCount(test) {
+return test ? extractQuestionsIndex(test).ordered.length : 0;
+}
+function findById(list, id) {
+return list.find(function (t) { return String(t.id) === String(id); }) || list[0] || null;
+}
+function renderIntroHtml() {
+var lTest = findById(getListeningTests(), state.selectedListeningId);
+var rTest = findById(getReadingTests(), state.selectedReadingId);
+var m = state.mode;
+var items = [];
+if (m === "full" || m === "listening") {
+items.push("<li><strong>Listening: " + formatDuration(DUR.listening) + ", then " + formatDuration(DUR.review) + " to check your answers.</strong> " +
+questionCount(lTest) + " questions. A computer voice on your device reads the recording. Press Play to hear it. The timer starts straight away.</li>");
+}
+if (m === "full" || m === "reading") {
+items.push("<li><strong>Reading: " + formatDuration(DUR.reading) + ".</strong> " + getParts(rTest).length + " passages and " + questionCount(rTest) + " questions. You can select words in a passage to highlight them.</li>");
+}
+if (m === "full" || m === "writing") {
+items.push("<li><strong>Writing: " + formatDuration(DUR.writing) + " for two tasks.</strong> Try to spend 20 minutes on Task 1 and 40 minutes on Task 2.</li>");
+}
+return '<div class="cd-card cd-intro">' +
+"<h3>What will happen</h3>" +
+"<p>You practise on screen, like the computer test. Speaking is not included.</p>" +
+"<ul>" + items.join("") + "</ul>" +
+"<p><strong>Total time: " + formatDuration(modeDuration(m)) + ".</strong> You cannot pause the timer. When time ends, the exam moves on by itself.</p>" +
+"<p><strong>You can leave at any time.</strong> " +
+(m === "full" || m === "writing" ? "Your writing is saved on this device and comes back if you choose the same question again. " : "") +
+"Your answers to questions, your flags and your time are not saved if you leave or reload the page.</p>" +
+'<p class="cd-muted">Your score is an estimate from practice material, not an official IELTS score. This app is not connected with IELTS.</p>' +
+"</div>";
+}
 function renderLobbyHtml() {
 if (state.loadingData) {
-return '<div class="cd-scroll"><div class="cd-lobby"><div class="cd-card"><h2>Loading IELTS Test Bank...</h2><p class="cd-muted">Dynamically loading data6.js and data7.js offline test modules.</p></div></div></div>';
+return '<div class="cd-scroll"><div class="cd-lobby"><div class="cd-card" role="status"><h3>Loading tests…</h3><p class="cd-muted">This can take a few seconds.</p></div></div></div>';
 }
 var lTests = getListeningTests();
 var rTests = getReadingTests();
@@ -1311,81 +1467,72 @@ var t2List = collectWritingPrompts(2);
 if (!state.selectedListeningId && lTests.length) state.selectedListeningId = String(lTests[0].id || 0);
 if (!state.selectedReadingId && rTests.length) state.selectedReadingId = String(rTests[0].id || 0);
 var modes = [
-{ id: "full", title: "Full CD IELTS Mock", desc: "Listening 30m+2m \u2192 Reading 60m \u2192 Writing 60m" },
-{ id: "listening", title: "Listening Only", desc: "30 min audio + 2 min CD review (Q1\u201340)" },
-{ id: "reading", title: "Reading Only", desc: "60 min split-screen passages (Q1\u201340)" },
-{ id: "writing", title: "Writing Only", desc: "60 min shared timer (Task 1 + Task 2)" }
+{ id: "full", title: "Full exam", desc: "Listening, Reading and Writing" },
+{ id: "listening", title: "Listening only", desc: "" },
+{ id: "reading", title: "Reading only", desc: "" },
+{ id: "writing", title: "Writing only", desc: "" }
 ];
 var history = loadJson(HISTORY_KEY, []);
 var html = '<div class="cd-scroll"><div class="cd-lobby">';
+var blocked = !!state.dataLoadError && state.mode !== "writing";
 if (state.dataLoadError) {
-html += '<div class="cd-card"><h2>Could not load the IELTS test bank</h2><p class="cd-muted">' + esc(state.dataLoadError) + '</p><button type="button" class="cd-btn" data-cd-act="retry-data">Retry loading</button></div>';
+html += '<div class="cd-card" role="alert"><h3>The tests did not load</h3><p class="cd-muted">' + esc(state.dataLoadError) + '</p><button type="button" class="cd-btn" data-cd-act="retry-data">Try again</button></div>';
 }
+if (!blocked) html += renderIntroHtml();
 html +=
 '<div class="cd-card">' +
-'<h2>1. Choose Exam Mode</h2>' +
+"<h3>Choose what to practise</h3>" +
 '<div class="cd-mode-grid">' +
 modes.map(function (m) {
-return '<button type="button" class="cd-mode-opt' + (state.mode === m.id ? " cd-selected" : "") + '" data-cd-mode="' + m.id + '"><strong>' + esc(m.title) + "</strong><span>" + esc(m.desc) + "</span></button>";
+return '<button type="button" class="cd-mode-opt' + (state.mode === m.id ? " cd-selected" : "") + '" data-cd-mode="' + m.id + '" aria-pressed="' + (state.mode === m.id) + '"><strong>' + esc(m.title) + "</strong><span>" + esc((m.desc ? m.desc + ". " : "") + formatDuration(modeDuration(m.id))) + "</span></button>";
 }).join("") +
 "</div>" +
 "</div>";
-html += '<div class="cd-card"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"><h2 style="margin:0;">2. Select Test Modules</h2><button type="button" class="cd-btn" data-cd-act="randomize">Randomize All</button></div>';
+html += '<div class="cd-card"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"><h3 style="margin:0;">Choose your test</h3><button type="button" class="cd-btn" data-cd-act="randomize">Pick for me</button></div>';
 html += '<div class="cd-form-grid">';
-if (state.mode === "full" || state.mode === "listening") {
-html += '<div class="cd-field"><label for="cdSelL">Listening Test (' + lTests.length + ' available)</label><select id="cdSelL" class="cd-select" data-cd-pick="listening">';
-if (!lTests.length) html += '<option value="">No listening tests loaded</option>';
-lTests.forEach(function (t, idx) {
-var id = String(t.id != null ? t.id : idx);
-html += '<option value="' + esc(id) + '"' + (id === String(state.selectedListeningId) ? " selected" : "") + ">" + esc(t.title || t.name || ("Listening Test " + (idx + 1))) + "</option>";
+function testSelect(id, pick, label, tests, selected) {
+var out = '<div class="cd-field"><label for="' + id + '">' + label + '</label><select id="' + id + '" class="cd-select" data-cd-pick="' + pick + '">';
+if (!tests.length) out += '<option value="">No tests loaded</option>';
+tests.forEach(function (t, idx) {
+var tid = String(t.id != null ? t.id : idx);
+out += '<option value="' + esc(tid) + '"' + (tid === String(selected) ? " selected" : "") + ">" + esc(t.title || t.name || ("Test " + (idx + 1))) + "</option>";
 });
-html += "</select></div>";
+return out + "</select></div>";
 }
-if (state.mode === "full" || state.mode === "reading") {
-html += '<div class="cd-field"><label for="cdSelR">Reading Test (' + rTests.length + ' available)</label><select id="cdSelR" class="cd-select" data-cd-pick="reading">';
-if (!rTests.length) html += '<option value="">No reading tests loaded</option>';
-rTests.forEach(function (t, idx) {
-var id = String(t.id != null ? t.id : idx);
-html += '<option value="' + esc(id) + '"' + (id === String(state.selectedReadingId) ? " selected" : "") + ">" + esc(t.title || t.name || ("Reading Test " + (idx + 1))) + "</option>";
+function promptSelect(id, pick, label, prompts, selected) {
+var out = '<div class="cd-field"><label for="' + id + '">' + label + '</label><select id="' + id + '" class="cd-select" data-cd-pick="' + pick + '">';
+prompts.forEach(function (p, idx) {
+var name = p.title || p.topic || (p.prompt || p.question || "").slice(0, 68) || ("Question " + (idx + 1));
+out += '<option value="' + idx + '"' + (idx === Number(selected) ? " selected" : "") + ">" + esc(name) + "</option>";
 });
-html += "</select></div>";
+return out + "</select></div>";
 }
+if (state.mode === "full" || state.mode === "listening") html += testSelect("cdSelL", "listening", "Listening test", lTests, state.selectedListeningId);
+if (state.mode === "full" || state.mode === "reading") html += testSelect("cdSelR", "reading", "Reading test", rTests, state.selectedReadingId);
 if (state.mode === "full" || state.mode === "writing") {
-html += '<div class="cd-field"><label for="cdSelT1">Writing Task 1 (' + t1List.length + ' prompts)</label><select id="cdSelT1" class="cd-select" data-cd-pick="task1">';
-t1List.forEach(function (p, idx) {
-var label = p.title || p.topic || (p.prompt || p.question || "").slice(0, 68) || ("Task 1 #" + (idx + 1));
-html += '<option value="' + idx + '"' + (idx === Number(state.selectedTask1Idx) ? " selected" : "") + ">" + esc(label) + "</option>";
-});
-html += "</select></div>";
-html += '<div class="cd-field"><label for="cdSelT2">Writing Task 2 (' + t2List.length + ' prompts)</label><select id="cdSelT2" class="cd-select" data-cd-pick="task2">';
-t2List.forEach(function (p, idx) {
-var label = p.title || p.topic || (p.prompt || p.question || "").slice(0, 68) || ("Task 2 #" + (idx + 1));
-html += '<option value="' + idx + '"' + (idx === Number(state.selectedTask2Idx) ? " selected" : "") + ">" + esc(label) + "</option>";
-});
-html += "</select></div>";
+html += promptSelect("cdSelT1", "task1", "Writing Task 1 question", t1List, state.selectedTask1Idx);
+html += promptSelect("cdSelT2", "task2", "Writing Task 2 question", t2List, state.selectedTask2Idx);
 }
 html += "</div>";
+var startLabel = state.mode === "full" ? "Start the exam now" : "Start " + state.mode.charAt(0).toUpperCase() + state.mode.slice(1) + " now";
 html +=
-'<div style="margin-top:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">' +
-'<span class="cd-muted">Tip: In Reading, select any passage text to highlight or add margin notes.</span>' +
-'<button type="button" class="cd-btn cd-btn-primary" style="padding:10px 22px;font-size:15px;" data-cd-act="start">Start CD Mock Exam &rarr;</button>' +
+'<div style="margin-top:16px;display:flex;justify-content:flex-end;">' +
+'<button type="button" class="cd-btn cd-btn-primary" style="padding:10px 22px;font-size:15px;" data-cd-act="start"' + (blocked ? " disabled" : "") + ">" + startLabel + "</button>" +
 "</div></div>";
 if (Array.isArray(history) && history.length) {
-html += '<div class="cd-card"><h3>Recent CD Mock History</h3><table class="cd-rev-table"><thead><tr><th>Date</th><th>Mode</th><th>L</th><th>R</th><th>W</th><th>S</th><th>Overall</th></tr></thead><tbody>';
+var names = { full: "Full exam", listening: "Listening only", reading: "Reading only", writing: "Writing only" };
+html += '<div class="cd-card"><h3>Your recent mock exams</h3><ul class="cd-history">';
 history.slice(0, 6).forEach(function (h) {
-var d = h.date ? new Date(h.date).toLocaleDateString() : "—";
-html +=
-"<tr>" +
-"<td>" + esc(d) + "</td>" +
-"<td>" + esc(h.mode || "full") + "</td>" +
-"<td>" + (h.listening ? h.listening.band.toFixed(1) : "—") + "</td>" +
-"<td>" + (h.reading ? h.reading.band.toFixed(1) : "—") + "</td>" +
-"<td>" + (h.writing && h.writing.band ? Number(h.writing.band).toFixed(1) : "—") + "</td>" +
-"<td>" + (h.speaking ? Number(h.speaking).toFixed(1) : "—") + "</td>" +
-"<td><strong>" + (h.overall ? Number(h.overall).toFixed(1) : "—") + "</strong></td>" +
-"</tr>";
+var bits = [];
+if (h.listening) bits.push("Listening " + h.listening.band.toFixed(1));
+if (h.reading) bits.push("Reading " + h.reading.band.toFixed(1));
+if (h.writing && h.writing.band) bits.push("Writing " + Number(h.writing.band).toFixed(1));
+if (h.speaking) bits.push("Speaking " + Number(h.speaking).toFixed(1));
+html += "<li><strong>Estimated band " + (h.overall ? Number(h.overall).toFixed(1) : "—") + "</strong> · " +
+esc(names[h.mode] || names.full) + " · " + esc(h.date ? new Date(h.date).toLocaleDateString() : "—") +
+'<div class="cd-muted">' + esc(bits.join(", ")) + "</div></li>";
 });
-html += "</tbody></table></div>";
+html += "</ul></div>";
 }
 html += "</div></div>";
 return html;
@@ -1397,31 +1544,32 @@ var qIndex = extractQuestionsIndex(state.listeningTest);
 var script = getPartScriptText(part);
 var html = '<div class="cd-tabs">';
 parts.forEach(function (p, idx) {
-html += '<button type="button" class="cd-tab' + (idx === state.activePartIdx ? " cd-tab-active" : "") + '" data-cd-part="' + idx + '">' + esc(p.title || ("Section " + (idx + 1))) + "</button>";
+html += '<button type="button" class="cd-tab' + (idx === state.activePartIdx ? " cd-tab-active" : "") + '" data-cd-part="' + idx + '" aria-pressed="' + (idx === state.activePartIdx) + '">Section ' + (idx + 1) + "</button>";
 });
 html += '<button type="button" class="cd-btn cd-btn-primary" style="margin-left:auto;" data-cd-act="next-stage">' +
-(state.listeningReviewPhase ? "Finish Listening &rarr;" : "End Audio &rarr; 2m Review") +
+(state.listeningReviewPhase ? "Finish Listening" : "Check my answers") +
 "</button></div>";
 html +=
 '<div class="cd-audio-bar">' +
-'<button type="button" class="cd-btn cd-btn-primary" data-cd-audio="play">&#9654; Play Section</button>' +
-'<button type="button" class="cd-btn" data-cd-audio="pause">&#10074;&#10074; Pause</button>' +
-'<button type="button" class="cd-btn" data-cd-audio="restart">&#8635; Restart</button>' +
+'<button type="button" class="cd-btn cd-btn-primary" data-cd-audio="play">Play</button>' +
+'<button type="button" class="cd-btn" data-cd-audio="pause">Pause</button>' +
+'<button type="button" class="cd-btn" data-cd-audio="restart">Restart</button>' +
 '<select class="cd-select" style="width:auto;padding:5px 8px;" data-cd-audio="rate" aria-label="Playback speed">' +
 [0.85, 0.95, 1.0, 1.1, 1.2].map(function (r) {
 return '<option value="' + r + '"' + (Math.abs(state.ttsRate - r) < 0.02 ? " selected" : "") + ">" + r + "x</option>";
 }).join("") +
 "</select>" +
-'<button type="button" class="cd-btn' + (state.showTranscript ? " cd-btn-active" : "") + '" data-cd-audio="transcript">' + (state.showTranscript ? "Hide Transcript" : "Transcript Fallback") + "</button>" +
-'<span class="cd-audio-status">Audio ready</span>' +
+'<button type="button" class="cd-btn' + (state.showTranscript ? " cd-btn-active" : "") + '" data-cd-audio="transcript">' + (state.showTranscript ? "Hide text" : "Show text") + "</button>" +
+'<span class="cd-audio-status">Press Play to hear this section.</span>' +
 "</div>";
 html += '<div class="cd-scroll">';
 if (state.listeningReviewPhase) {
-html += '<div class="cd-card" style="margin-bottom:12px;border-color:var(--warn,#d97706);"><strong>2-Minute CD Listening Review:</strong> Check your spelling, word limits, and flagged questions before moving on.</div>';
+html += '<div class="cd-card" style="margin-bottom:12px;border-color:var(--warn,#d97706);"><strong>Check your answers.</strong> You have 2 minutes. Look at spelling, word limits and flagged questions.</div>';
 }
 if (state.showTranscript) {
-html += '<div class="cd-transcript-box"><strong>Section Transcript:</strong><br>' + esc(script || "No transcript provided for this section.") + "</div>";
+html += '<div class="cd-transcript-box"><strong>Recording text:</strong><br>' + esc(script || "There is no text for this section.") + "</div>";
 }
+if (part && part.title) html += '<h3 style="margin:0 0 10px;">' + esc(part.title) + "</h3>";
 html += renderPartQuestionsHtml(part, state.listeningAnswers, state.listeningFlags, qIndex.map);
 html += "</div>";
 html += renderNavigatorHtml(qIndex.ordered, state.listeningAnswers, state.listeningFlags);
@@ -1452,20 +1600,20 @@ return "<p>" + esc(para).replace(/\n/g, "<br>") + "</p>";
 }
 var html = '<div class="cd-tabs">';
 parts.forEach(function (p, idx) {
-html += '<button type="button" class="cd-tab' + (idx === state.activePartIdx ? " cd-tab-active" : "") + '" data-cd-part="' + idx + '">Passage ' + (idx + 1) + "</button>";
+html += '<button type="button" class="cd-tab' + (idx === state.activePartIdx ? " cd-tab-active" : "") + '" data-cd-part="' + idx + '" aria-pressed="' + (idx === state.activePartIdx) + '">Passage ' + (idx + 1) + "</button>";
 });
 html += '<button type="button" class="cd-btn cd-btn-primary" style="margin-left:auto;" data-cd-act="next-stage">' +
-(state.stageIndex + 1 < state.stages.length ? "Finish Reading &rarr; Writing" : "Submit Reading &rarr;") +
+(state.stageIndex + 1 < state.stages.length ? "Finish Reading" : "Submit answers") +
 "</button></div>";
 html +=
 '<div class="cd-split">' +
-'<section class="cd-pane cd-pane-left" aria-label="Reading Passage">' +
+'<section class="cd-pane cd-pane-left" aria-label="Reading passage" tabindex="0">' +
 '<article class="passage cd-passage-text" data-passage-id="' + esc(passageKey) + '" data-passage-title="' + esc(passageTitle) + '">' +
 '<h2 class="cd-passage-title">' + esc(passageTitle) + "</h2>" +
-(passageBody || '<p class="cd-muted">No passage text available.</p>') +
+(passageBody || '<p class="cd-muted">There is no passage text.</p>') +
 "</article>" +
 "</section>" +
-'<section class="cd-pane cd-pane-right" aria-label="Reading Questions">' +
+'<section class="cd-pane cd-pane-right" aria-label="Reading questions">' +
 renderPartQuestionsHtml(part, state.readingAnswers, state.readingFlags, qIndex.map) +
 "</section>" +
 "</div>";
@@ -1482,31 +1630,30 @@ var t1Count = countWords(state.writingText1);
 var t2Count = countWords(state.writingText2);
 var html =
 '<div class="cd-tabs">' +
-'<button type="button" class="cd-tab' + (isT1 ? " cd-tab-active" : "") + '" data-cd-wtab="1">Task 1 (' + t1Count + '/150w)</button>' +
-'<button type="button" class="cd-tab' + (!isT1 ? " cd-tab-active" : "") + '" data-cd-wtab="2">Task 2 (' + t2Count + '/250w)</button>' +
-'<span class="cd-muted" style="margin-left:8px;">Shared 60m timer (recommended: 20m Task 1, 40m Task 2)</span>' +
-'<button type="button" class="cd-btn cd-btn-primary" style="margin-left:auto;" data-cd-act="next-stage">Submit Mock Exam &rarr;</button>' +
+'<button type="button" class="cd-tab' + (isT1 ? " cd-tab-active" : "") + '" data-cd-wtab="1" aria-pressed="' + isT1 + '">Task 1 (' + t1Count + "/150)</button>" +
+'<button type="button" class="cd-tab' + (!isT1 ? " cd-tab-active" : "") + '" data-cd-wtab="2" aria-pressed="' + !isT1 + '">Task 2 (' + t2Count + "/250)</button>" +
+'<button type="button" class="cd-btn cd-btn-primary" style="margin-left:auto;" data-cd-act="next-stage">Submit writing</button>' +
 "</div>";
 html += '<div class="cd-writing-wrap">';
-html += '<section class="cd-pane cd-pane-left">';
+html += '<section class="cd-pane cd-pane-left" aria-label="Writing question" tabindex="0">';
 if (isT1) {
-html += "<h3>Writing Task 1 — " + esc((state.task1Prompt && (state.task1Prompt.title || state.task1Prompt.topic)) || "Academic Report") + "</h3>";
+html += "<h3>Writing Task 1 — " + esc((state.task1Prompt && (state.task1Prompt.title || state.task1Prompt.topic)) || "Report") + "</h3>";
 html += renderTask1DataHtml(state.task1Prompt);
-html += '<p class="cd-muted">Write at least <strong>150 words</strong>.</p>';
+html += '<p class="cd-muted">Write at least <strong>150 words</strong>. Both tasks share one timer. Try to spend 20 minutes here.</p>';
 } else {
 html += "<h3>Writing Task 2 — " + esc((state.task2Prompt && (state.task2Prompt.title || state.task2Prompt.topic)) || "Essay") + "</h3>";
 html += '<p style="line-height:1.7;">' + esc((state.task2Prompt && (state.task2Prompt.prompt || state.task2Prompt.question || state.task2Prompt.q)) || "") + "</p>";
-html += '<p class="cd-muted">Write at least <strong>250 words</strong>. Task 2 contributes twice as much as Task 1 to your Writing score.</p>';
+html += '<p class="cd-muted">Write at least <strong>250 words</strong>. Task 2 counts twice as much as Task 1. Try to spend 40 minutes here.</p>';
 }
 html += "</section>";
 html +=
 '<section class="cd-pane cd-pane-right">' +
 '<div class="cd-writing-editor">' +
 '<div class="cd-wordbar">' +
-'<span>Words: <span class="' + wcClass + '" id="cdWordCount">' + wc + "</span> / " + target + "+ target</span>" +
-'<span class="cd-muted" id="cdDraftStatus">' + (state.draftSavedAt ? "Draft auto-saved" : "Auto-save enabled") + "</span>" +
+'<span>Words: <span class="' + wcClass + '" id="cdWordCount">' + wc + "</span> (at least " + target + ")</span>" +
+'<span class="cd-muted" id="cdDraftStatus">' + (state.draftSavedAt ? "Saved on this device" : "Saves as you type") + "</span>" +
 "</div>" +
-'<textarea id="cdWritingArea" class="cd-textarea" spellcheck="false" placeholder="Write your ' + (isT1 ? "Task 1 report" : "Task 2 essay") + ' here...">' + esc(text) + "</textarea>" +
+'<textarea id="cdWritingArea" class="cd-textarea" spellcheck="false" aria-label="Your answer for Task ' + (isT1 ? 1 : 2) + '" placeholder="Write your ' + (isT1 ? "Task 1 report" : "Task 2 essay") + ' here">' + esc(text) + "</textarea>" +
 "</div>" +
 "</section>";
 html += "</div>";
@@ -1518,8 +1665,8 @@ var nums = orderedQs.length ? orderedQs.map(function (q) { return q.num; }) : []
 if (!nums.length) {
 for (var i = 1; i <= total; i++) nums.push(i);
 }
-var html = '<nav class="cd-navbar" aria-label="Question Navigator">';
-html += '<div class="cd-nav-tiles">';
+var html = '<nav class="cd-navbar" aria-label="Question list">';
+html += '<div class="cd-nav-tiles' + (state.navOpen ? " cd-nav-open" : "") + '">';
 for (var j = 0; j < nums.length; j++) {
 var n = nums[j];
 var qMeta = orderedQs[j];
@@ -1529,32 +1676,50 @@ var answered = Array.isArray(val) ? val.length > 0 : String(val || "").trim().le
 var isCurrent = state.activeQNum === n;
 var isFlagged = !!flagsMap[lookupKey] || !!flagsMap[n];
 var cls = "cd-tile" + (answered ? " cd-answered" : "") + (isCurrent ? " cd-current" : "") + (isFlagged ? " cd-flagged" : "");
-html += '<button type="button" class="' + cls + '" data-cd-jump="' + n + '" aria-label="Question ' + n + (answered ? " answered" : " unanswered") + (isFlagged ? " flagged" : "") + '">' + n + "</button>";
+html += '<button type="button" class="' + cls + '" data-cd-jump="' + n + '" aria-label="' + tileLabel(n, answered, isFlagged) + '"' + (isCurrent ? ' aria-current="true"' : "") + '>' + n + "</button>";
 }
 html += "</div>";
 html +=
-'<div style="display:flex;gap:6px;">' +
-'<button type="button" class="cd-btn" data-cd-step="-1">&larr; Prev</button>' +
-'<button type="button" class="cd-btn" data-cd-step="1">Next &rarr;</button>' +
-"</div></nav>";
+'<button type="button" class="cd-btn" data-cd-step="-1">Back</button>' +
+'<button type="button" class="cd-btn cd-nav-toggle" data-cd-act="toggle-nav" aria-expanded="' + state.navOpen + '">' + navToggleText(nums.length) + "</button>" +
+'<button type="button" class="cd-btn" data-cd-step="1">Next</button>' +
+"</nav>";
 return html;
+}
+function tileLabel(n, answered, flagged) {
+return "Question " + n + (answered ? ", answered" : ", not answered") + (flagged ? ", flagged" : "");
+}
+function navToggleText(total) {
+return state.navOpen ? "Hide questions" : "Q" + state.activeQNum + " of " + total + " · Show all";
+}
+function untestedText(res) {
+var missing = [];
+if (!res.listening) missing.push("Listening");
+if (!res.reading) missing.push("Reading");
+if (!res.writing && state.overrideWriting == null) missing.push("Writing");
+if (state.overrideSpeaking == null) missing.push("Speaking");
+if (!missing.length) return "";
+var last = missing.pop();
+return "It does not count " + (missing.length ? missing.join(", ") + " or " : "") + last + ". A real IELTS band uses all four skills.";
 }
 function renderResultsHtml() {
 var res = state.result;
 if (!res) return "";
 var overall = computeOverallBand(res);
-var wVal = state.overrideWriting != null ? Number(state.overrideWriting) : (res.writing ? res.writing.band : 0);
+var wVal = state.overrideWriting != null ? Number(state.overrideWriting).toFixed(1) : "";
 var html = '<div class="cd-scroll"><div class="cd-results">';
 html +=
 '<div class="cd-band-hero">' +
-'<div>' +
-'<div class="cd-muted" style="font-weight:700;text-transform:uppercase;letter-spacing:.05em;">Official IELTS Overall Band (0.5 Rounding)</div>' +
+'<div style="max-width:640px;">' +
+'<div class="cd-muted" style="font-weight:700;text-transform:uppercase;letter-spacing:.05em;">Estimated band</div>' +
 '<div class="cd-overall-num" id="cdOverallBand">' + overall.toFixed(1) + "</div>" +
-'<div class="cd-muted">Saved to exam history &amp; wrong answers logged to Mistake Bank.</div>' +
+'<p style="margin:6px 0 0;">This is an estimate from practice material, not an official IELTS score.</p>' +
+'<p class="cd-muted" id="cdUntested" style="margin:6px 0 0;">' + esc(untestedText(res)) + "</p>" +
+'<p class="cd-muted" style="margin:6px 0 0;">Saved on this device.' + (res.listening || res.reading ? " Your wrong answers are in Progress, under Your weak points." : "") + "</p>" +
 "</div>" +
 '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-'<button type="button" class="cd-btn" data-cd-act="back-lobby">New Mock Exam</button>' +
-'<button type="button" class="cd-btn cd-btn-primary" data-cd-act="close-now">Done</button>' +
+'<button type="button" class="cd-btn" data-cd-act="back-lobby">Take another mock</button>' +
+'<button type="button" class="cd-btn cd-btn-primary" data-cd-act="close-now">Close results</button>' +
 "</div>" +
 "</div>";
 html += '<div class="cd-scores-grid">';
@@ -1566,31 +1731,31 @@ html += '<div class="cd-score-box"><div class="cd-muted">Reading</div><div class
 }
 html +=
 '<div class="cd-score-box">' +
-'<div class="cd-muted">Writing ' + (res.writing ? "(Offline Est: " + res.writing.band.toFixed(1) + ")" : "(Manual)") + "</div>" +
+'<div class="cd-muted">Writing ' + (res.writing ? "(rough estimate: " + res.writing.band.toFixed(1) + ")" : "(not tested)") + "</div>" +
 '<div style="display:flex;align-items:center;gap:8px;margin-top:4px;">' +
-'<input type="number" class="cd-input" style="width:90px;font-weight:800;" min="0" max="9" step="0.5" value="' + wVal.toFixed(1) + '" data-cd-override="writing" aria-label="Writing Band override">' +
+'<input type="number" class="cd-input" style="width:90px;font-weight:800;" min="0" max="9" step="0.5" value="' + wVal + '" placeholder="Band" data-cd-override="writing" aria-label="Your Writing band, 0 to 9">' +
 "</div>" +
-(res.writing ? '<div class="cd-muted" style="margin-top:4px;">T1: ' + res.writing.task1.words + "w (" + res.writing.task1.lexicalRatio + "% lex) \u00b7 T2: " + res.writing.task2.words + "w (" + res.writing.task2.linkingCount + " linkers)</div>" : "") +
+(res.writing ? '<div class="cd-muted" style="margin-top:4px;">Task 1: ' + res.writing.task1.words + " words. Task 2: " + res.writing.task2.words + " words. The estimate looks at length, paragraphs and vocabulary. It cannot judge your ideas or grammar.</div>" : "") +
 "</div>";
 html +=
 '<div class="cd-score-box">' +
-'<div class="cd-muted">Speaking (Manual Input)</div>' +
+'<div class="cd-muted">Speaking (not tested)</div>' +
 '<div style="display:flex;align-items:center;gap:8px;margin-top:4px;">' +
-'<input type="number" class="cd-input" style="width:90px;font-weight:800;" min="0" max="9" step="0.5" value="' + Number(state.overrideSpeaking || 0).toFixed(1) + '" data-cd-override="speaking" aria-label="Speaking Band override">' +
+'<input type="number" class="cd-input" style="width:90px;font-weight:800;" min="0" max="9" step="0.5" value="' + (state.overrideSpeaking != null ? Number(state.overrideSpeaking).toFixed(1) : "") + '" placeholder="Band" data-cd-override="speaking" aria-label="Your Speaking band, 0 to 9">' +
 "</div>" +
-'<div class="cd-muted" style="margin-top:4px;">Adjust Writing/Speaking to recalculate Overall Band.</div>' +
+'<div class="cd-muted" style="margin-top:4px;">If you know your Speaking band, add it here. The estimated band updates.</div>' +
 "</div>";
 html += "</div>";
 if (res.listening || res.reading) {
 html += '<div class="cd-card">';
 html += '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">';
 html += '<div style="display:flex;gap:6px;">';
-if (res.listening) html += '<button type="button" class="cd-tab' + (state.reviewTab === "listening" ? " cd-tab-active" : "") + '" data-cd-revtab="listening">Listening Review (' + res.listening.raw + "/" + res.listening.total + ")</button>";
-if (res.reading) html += '<button type="button" class="cd-tab' + (state.reviewTab === "reading" ? " cd-tab-active" : "") + '" data-cd-revtab="reading">Reading Review (' + res.reading.raw + "/" + res.reading.total + ")</button>";
+if (res.listening) html += '<button type="button" class="cd-tab' + (state.reviewTab === "listening" ? " cd-tab-active" : "") + '" data-cd-revtab="listening" aria-pressed="' + (state.reviewTab === "listening") + '">Listening answers (' + res.listening.raw + "/" + res.listening.total + ")</button>";
+if (res.reading) html += '<button type="button" class="cd-tab' + (state.reviewTab === "reading" ? " cd-tab-active" : "") + '" data-cd-revtab="reading" aria-pressed="' + (state.reviewTab === "reading") + '">Reading answers (' + res.reading.raw + "/" + res.reading.total + ")</button>";
 html += "</div>";
 html += '<div style="display:flex;gap:6px;">' +
 ["all", "wrong", "flagged"].map(function (f) {
-return '<button type="button" class="cd-btn' + (state.reviewFilter === f ? " cd-btn-active" : "") + '" data-cd-revfilter="' + f + '">' + f.charAt(0).toUpperCase() + f.slice(1) + "</button>";
+return '<button type="button" class="cd-btn' + (state.reviewFilter === f ? " cd-btn-active" : "") + '" data-cd-revfilter="' + f + '" aria-pressed="' + (state.reviewFilter === f) + '">' + f.charAt(0).toUpperCase() + f.slice(1) + "</button>";
 }).join("") +
 "</div></div>";
 var activeGraded = state.reviewTab === "listening" ? res.listening : res.reading;
@@ -1601,17 +1766,17 @@ if (state.reviewFilter === "flagged") return it.flagged;
 return true;
 });
 if (!rows.length) {
-html += '<p class="cd-muted">No questions match this filter.</p>';
+html += '<p class="cd-muted">No questions here.</p>';
 } else {
-html += '<table class="cd-rev-table"><thead><tr><th>Q#</th><th>Your Answer</th><th>Correct Answer</th><th>Status</th><th>Explanation</th></tr></thead><tbody>';
+html += '<table class="cd-rev-table"><thead><tr><th>Question</th><th>Your answer</th><th>Correct answer</th><th>Result</th><th>Why</th></tr></thead><tbody>';
 rows.forEach(function (it) {
 html +=
 "<tr>" +
-"<td><strong>Q" + it.num + "</strong>" + (it.flagged ? " &#9873;" : "") + "</td>" +
-"<td>" + esc(it.userAnswer || "—") + "</td>" +
-"<td><strong>" + esc(it.correctAnswer || "—") + "</strong></td>" +
-"<td>" + (it.correct ? '<span class="cd-pill-ok">Correct</span>' : '<span class="cd-pill-bad">Wrong</span>') + "</td>" +
-'<td class="cd-muted">' + esc(it.explain || it.qType || "") + "</td>" +
+'<td data-label="Question"><strong>Q' + it.num + "</strong>" + (it.flagged ? " &#9873;" : "") + "</td>" +
+'<td data-label="Your answer">' + esc(it.userAnswer || "—") + "</td>" +
+'<td data-label="Correct answer"><strong>' + esc(it.correctAnswer || "—") + "</strong></td>" +
+'<td data-label="Result">' + (it.correct ? '<span class="cd-pill-ok">Correct</span>' : '<span class="cd-pill-bad">Wrong</span>') + "</td>" +
+'<td class="cd-muted" data-label="Why">' + esc(it.explain || it.qType || "") + "</td>" +
 "</tr>";
 });
 html += "</tbody></table>";
@@ -1622,32 +1787,130 @@ html += "</div>";
 html += "</div></div>";
 return html;
 }
-function showExitConfirm() {
-if (state.screen === "lobby" || state.screen === "results") {
-closeOverlay();
-return;
+function removeModal(kind) {
+var root = document.getElementById(OVERLAY_ID);
+var modal = root && root.querySelector(".cd-modal-backdrop");
+if (!modal || (kind && modal.getAttribute("data-kind") !== kind)) return;
+var back = modal.cdReturn;
+modal.remove();
+setBackgroundInert(false);
+if (back && back.isConnected) back.focus();
 }
+function setBackgroundInert(on) {
+var root = document.getElementById(OVERLAY_ID);
+if (!root) return;
+root.querySelectorAll(":scope > header, :scope > main").forEach(function (el) { el.inert = on; });
+}
+function showConfirm(opts) {
+var root = document.getElementById(OVERLAY_ID);
+if (!root || root.querySelector(".cd-modal-backdrop")) return;
 var backdrop = document.createElement("div");
 backdrop.className = "cd-modal-backdrop";
+backdrop.setAttribute("data-kind", opts.kind);
+backdrop.cdReturn = document.activeElement;
 backdrop.innerHTML =
-'<div class="cd-modal" role="alertdialog" aria-modal="true" aria-label="Confirm exit exam">' +
-"<h3>Exit CD Mock Exam?</h3>" +
-'<p class="cd-muted">Your exam timer will stop. Writing drafts are auto-saved, but unsubmitted Listening/Reading progress will be lost.</p>' +
+'<div class="cd-modal" role="alertdialog" aria-modal="true" aria-labelledby="cdModalTitle" aria-describedby="cdModalText">' +
+'<h3 id="cdModalTitle">' + esc(opts.title) + "</h3>" +
+'<p id="cdModalText" class="cd-muted">' + esc(opts.text) + "</p>" +
 '<div class="cd-modal-actions">' +
-'<button type="button" class="cd-btn" data-cd-modal="cancel">Continue Exam</button>' +
-'<button type="button" class="cd-btn cd-btn-danger" data-cd-modal="confirm">Exit Exam</button>' +
+'<button type="button" class="cd-btn" data-cd-modal="cancel">' + esc(opts.cancel) + "</button>" +
+'<button type="button" class="cd-btn ' + (opts.kind === "leave" ? "cd-btn-danger" : "cd-btn-primary") + '" data-cd-modal="confirm">' + esc(opts.ok) + "</button>" +
 "</div>" +
 "</div>";
 backdrop.addEventListener("click", function (e) {
 var act = e.target && e.target.getAttribute("data-cd-modal");
 if (act === "cancel" || e.target === backdrop) {
-backdrop.remove();
+removeModal();
 } else if (act === "confirm") {
-backdrop.remove();
-closeOverlay();
+removeModal();
+opts.onOk();
 }
 });
-document.body.appendChild(backdrop);
+root.appendChild(backdrop);
+setBackgroundInert(true);
+backdrop.querySelector('[data-cd-modal="cancel"]').focus();
+}
+function requestClose() {
+if (!inExam()) {
+closeOverlay();
+return;
+}
+showConfirm({
+kind: "leave",
+title: "Leave the mock exam?",
+text: "Your writing is saved on this device. Your answers to questions, your flags and your time will be lost. The timer is still running.",
+cancel: "Stay in exam",
+ok: "Leave exam",
+onOk: closeOverlay
+});
+}
+function emptyCountText() {
+var test = state.screen === "listening" ? state.listeningTest : state.readingTest;
+var answers = state.screen === "listening" ? state.listeningAnswers : state.readingAnswers;
+var empty = extractQuestionsIndex(test).ordered.filter(function (q) {
+var v = answers[q.primaryNum || q.num];
+return Array.isArray(v) ? !v.length : !String(v || "").trim();
+}).length;
+return empty ? " Questions with no answer: " + empty + "." : "";
+}
+function requestNextStage() {
+var opts = { kind: "finish", cancel: "Keep working", onOk: advanceStage };
+if (state.screen === "listening" && !state.listeningReviewPhase) {
+opts.title = "Stop listening and check your answers?";
+opts.text = "The recording will stop. You will have 2 minutes to check your answers." + emptyCountText();
+opts.ok = "Start checking";
+} else if (state.screen === "writing") {
+opts.title = "Submit your writing?";
+opts.text = "You cannot change it after this. Task 1: " + countWords(state.writingText1) + " words. Task 2: " + countWords(state.writingText2) + " words.";
+opts.ok = "Submit writing";
+} else {
+var name = state.screen === "listening" ? "Listening" : "Reading";
+opts.title = "Finish " + name + "?";
+opts.text = "You cannot come back to " + name + "." + emptyCountText();
+opts.ok = "Finish " + name;
+}
+showConfirm(opts);
+}
+function focusKey(el) {
+if (!el || !el.attributes) return "";
+if (el.id) return "#" + el.id;
+var sel = "";
+for (var i = 0; i < el.attributes.length; i++) {
+var a = el.attributes[i];
+if (a.name.indexOf("data-cd-") === 0 || (el.type === "radio" && a.name === "value") || (el.type === "checkbox" && a.name === "value")) {
+sel += "[" + a.name + '="' + String(a.value).replace(/["\\]/g, "\\$&") + '"]';
+}
+}
+return sel;
+}
+function onOverlayKey(e) {
+var root = document.getElementById(OVERLAY_ID);
+if (!root) return;
+var popover = document.querySelector(".hl-popover");
+if (e.key === "Escape") {
+if (popover) return;
+e.preventDefault();
+if (root.querySelector(".cd-modal-backdrop")) removeModal();
+else requestClose();
+return;
+}
+if (e.key !== "Tab") return;
+var scope = root.querySelector(".cd-modal-backdrop") || root;
+var nodes = Array.prototype.slice.call(scope.querySelectorAll('button, input, select, textarea, a[href], [tabindex="0"]'));
+if (popover) nodes = nodes.concat(Array.prototype.slice.call(popover.querySelectorAll("button, textarea")));
+nodes = nodes.filter(function (n) { return !n.disabled && n.getClientRects().length; });
+if (!nodes.length) return;
+var at = nodes.indexOf(document.activeElement);
+var next = e.shiftKey ? (at <= 0 ? nodes.length - 1 : at - 1) : (at === -1 || at === nodes.length - 1 ? 0 : at + 1);
+e.preventDefault();
+nodes[next].focus();
+}
+function onBeforeUnload(e) {
+flushDraft();
+if (state.open && inExam()) {
+e.preventDefault();
+e.returnValue = "";
+}
 }
 function renderOverlay() {
 var root = document.getElementById(OVERLAY_ID);
@@ -1656,7 +1919,11 @@ root = document.createElement("div");
 root.id = OVERLAY_ID;
 root.setAttribute("role", "dialog");
 root.setAttribute("aria-modal", "true");
-root.setAttribute("aria-label", "Computer-Delivered IELTS Mock Exam");
+root.setAttribute("aria-label", "Full mock exam");
+var live = document.createElement("div");
+live.className = "cd-live cd-sr";
+live.setAttribute("role", "status");
+root.appendChild(live);
 document.body.appendChild(root);
 }
 root.setAttribute("data-font", state.fontSize);
@@ -1667,10 +1934,35 @@ else if (state.screen === "listening") bodyHtml = renderListeningHtml();
 else if (state.screen === "reading") bodyHtml = renderReadingHtml();
 else if (state.screen === "writing") bodyHtml = renderWritingHtml();
 else if (state.screen === "results") bodyHtml = renderResultsHtml();
-root.innerHTML = renderTopbarHtml() + '<main class="cd-body">' + bodyHtml + "</main>";
+// Keep focus and scroll position when the same view is drawn again.
+var view = [state.screen, state.activePartIdx, state.writingTaskTab].join("|");
+var active = document.activeElement;
+var hadFocus = root.contains(active);
+var key = hadFocus && !active.closest(".cd-modal-backdrop") ? focusKey(active) : "";
+var scrolls = view === state.renderedView
+? Array.prototype.map.call(root.querySelectorAll(".cd-scroll,.cd-pane"), function (el) { return el.scrollTop; })
+: [];
+Array.prototype.slice.call(root.querySelectorAll(":scope > header, :scope > main")).forEach(function (el) { el.remove(); });
+var holder = document.createElement("div");
+holder.innerHTML = renderTopbarHtml() + '<main class="cd-body">' + bodyHtml + "</main>";
+var anchor = root.firstChild;
+while (holder.firstChild) root.insertBefore(holder.firstChild, anchor);
+root.querySelectorAll(".cd-scroll,.cd-pane").forEach(function (el, i) { if (scrolls[i]) el.scrollTop = scrolls[i]; });
 bindOverlayEvents(root);
 updateTimerDisplay();
 if (state.screen === "listening") updateAudioStatusUi();
+var modal = root.querySelector(".cd-modal-backdrop");
+if (modal) {
+setBackgroundInert(true);
+} else {
+var target = key && state.screen === state.renderedScreen ? root.querySelector(key) : null;
+if (!target || target.disabled) {
+target = state.screen !== state.renderedScreen || hadFocus ? root.querySelector(".cd-title") : null;
+}
+if (target) target.focus({ preventScroll: true });
+}
+state.renderedView = view;
+state.renderedScreen = state.screen;
 if (state.screen === "reading" && window.CDHighlighter && typeof window.CDHighlighter.refresh === "function") {
 setTimeout(function () { window.CDHighlighter.refresh(); }, 30);
 }
@@ -1681,6 +1973,7 @@ if (!test) return;
 var index = extractQuestionsIndex(test);
 var meta = index.map[qNum];
 state.activeQNum = qNum;
+state.navOpen = false;
 if (meta && meta.partIdx !== state.activePartIdx) {
 if (state.screen === "listening") stopTts();
 state.activePartIdx = meta.partIdx;
@@ -1718,7 +2011,17 @@ var flagged = !!flagsMap[key] || !!flagsMap[n];
 tile.classList.toggle("cd-answered", answered);
 tile.classList.toggle("cd-current", state.activeQNum === n);
 tile.classList.toggle("cd-flagged", flagged);
+tile.setAttribute("aria-label", tileLabel(n, answered, flagged));
+if (state.activeQNum === n) tile.setAttribute("aria-current", "true");
+else tile.removeAttribute("aria-current");
 });
+var grid = overlay.querySelector(".cd-nav-tiles");
+if (grid) grid.classList.toggle("cd-nav-open", state.navOpen);
+var toggle = overlay.querySelector('[data-cd-act="toggle-nav"]');
+if (toggle) {
+toggle.textContent = navToggleText(qIndex.ordered.length);
+toggle.setAttribute("aria-expanded", String(state.navOpen));
+}
 overlay.querySelectorAll(".cd-qitem[data-cd-qbox]").forEach(function (box) {
 var bn = Number(box.getAttribute("data-cd-qbox"));
 var meta = qIndex.map[state.activeQNum];
@@ -1729,7 +2032,8 @@ var topFlag = overlay.querySelector('[data-cd-act="toggle-flag"]');
 if (topFlag) {
 var f = !!flagsMap[state.activeQNum];
 topFlag.classList.toggle("cd-flagged", f);
-topFlag.innerHTML = "&#9873; " + (f ? "Flagged Q" + state.activeQNum : "Review / Flag");
+topFlag.setAttribute("aria-pressed", String(f));
+topFlag.innerHTML = flagButtonText(f);
 }
 }
 function bindOverlayEvents(root) {
@@ -1742,15 +2046,18 @@ var font = btn.getAttribute("data-cd-font");
 if (font) {
 state.fontSize = font;
 root.setAttribute("data-font", font);
-root.querySelectorAll("[data-cd-font]").forEach(function (b) { b.classList.toggle("cd-btn-active", b.getAttribute("data-cd-font") === font); });
+root.querySelectorAll("[data-cd-font]").forEach(function (b) {
+var on = b.getAttribute("data-cd-font") === font;
+b.classList.toggle("cd-btn-active", on);
+b.setAttribute("aria-pressed", String(on));
+});
 return;
 }
 var act = btn.getAttribute("data-cd-act");
 if (act === "toggle-contrast") {
-state.contrast = state.contrast === "dark" ? "default" : "dark";
+state.contrast = isDarkNow() ? "light" : "dark";
 root.setAttribute("data-contrast", state.contrast);
-btn.classList.toggle("cd-btn-active", state.contrast === "dark");
-btn.textContent = state.contrast === "dark" ? "Light Mode" : "High Contrast";
+btn.textContent = isDarkNow() ? "Light mode" : "Dark mode";
 return;
 }
 if (act === "toggle-flag") {
@@ -1759,7 +2066,8 @@ fm[state.activeQNum] = !fm[state.activeQNum];
 renderOverlay();
 return;
 }
-if (act === "exit") { showExitConfirm(); return; }
+if (act === "exit") { requestClose(); return; }
+if (act === "toggle-nav") { state.navOpen = !state.navOpen; updateNavAndFlagUi(); return; }
 if (act === "close-now") { closeOverlay(); return; }
 if (act === "back-lobby") { state.screen = "lobby"; renderOverlay(); return; }
 if (act === "retry-data") {
@@ -1769,7 +2077,7 @@ retry.then(function () { state.dataLoadError = ""; if (state.open && state.scree
 return;
 }
 if (act === "start") { startExam(); return; }
-if (act === "next-stage") { advanceStage(); return; }
+if (act === "next-stage") { requestNextStage(); return; }
 if (act === "randomize") {
 var lTests = getListeningTests();
 var rTests = getReadingTests();
@@ -1792,7 +2100,7 @@ renderOverlay();
 return;
 }
 var wtab = btn.getAttribute("data-cd-wtab");
-if (wtab) { state.writingTaskTab = Number(wtab); renderOverlay(); return; }
+if (wtab) { flushDraft(); state.writingTaskTab = Number(wtab); renderOverlay(); return; }
 var audioAct = btn.getAttribute("data-cd-audio");
 if (audioAct === "play") { playSectionAudio(false); return; }
 if (audioAct === "pause") { pauseSectionAudio(); return; }
@@ -1804,6 +2112,7 @@ var qn = Number(flagQ);
 var fMap = state.screen === "listening" ? state.listeningFlags : state.readingFlags;
 fMap[qn] = !fMap[qn];
 btn.classList.toggle("cd-flagged", !!fMap[qn]);
+btn.setAttribute("aria-pressed", String(!!fMap[qn]));
 updateNavAndFlagUi();
 return;
 }
@@ -1838,11 +2147,14 @@ return;
 }
 var ov = el.getAttribute("data-cd-override");
 if (ov && state.result) {
-var v = Math.max(0, Math.min(9, Number(el.value) || 0));
-if (ov === "writing") state.overrideWriting = v;
+var v = String(el.value).trim() === "" ? null : Math.round(Math.max(0, Math.min(9, Number(el.value) || 0)) * 2) / 2;
+if (ov === "writing") state.overrideWriting = v == null && state.result.writing ? state.result.writing.band : v;
 if (ov === "speaking") state.overrideSpeaking = v;
 var bandEl = document.getElementById("cdOverallBand");
+el.value = v == null ? "" : v.toFixed(1);
 if (bandEl) bandEl.textContent = computeOverallBand(state.result).toFixed(1);
+var note = document.getElementById("cdUntested");
+if (note) note.textContent = untestedText(state.result);
 saveExamHistory(state.result);
 return;
 }
@@ -1889,18 +2201,11 @@ wcEl.textContent = String(wc);
 wcEl.className = wc >= target ? "cd-word-ok" : "cd-word-warn";
 }
 var tabBtn = root.querySelector('[data-cd-wtab="' + state.writingTaskTab + '"]');
-if (tabBtn) tabBtn.textContent = "Task " + state.writingTaskTab + " (" + wc + "/" + target + "w)";
+if (tabBtn) tabBtn.textContent = "Task " + state.writingTaskTab + " (" + wc + "/" + target + ")";
 clearTimeout(draftTimer);
-draftTimer = setTimeout(function () {
-var drafts = loadJson(DRAFTS_KEY, {});
 var prompt = state.writingTaskTab === 1 ? state.task1Prompt : state.task2Prompt;
-var key = "t" + state.writingTaskTab + "_" + ((prompt && (prompt.id || prompt.title)) || "0");
-drafts[key] = el.value;
-saveJson(DRAFTS_KEY, drafts);
-state.draftSavedAt = Date.now();
-var st = document.getElementById("cdDraftStatus");
-if (st) st.textContent = "Draft saved " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}, 400);
+pendingDraft = { key: "t" + state.writingTaskTab + "_" + ((prompt && (prompt.id || prompt.title)) || "0"), value: el.value };
+draftTimer = setTimeout(flushDraft, 400);
 return;
 }
 var qAttr = el.getAttribute("data-cd-q");
@@ -1923,8 +2228,13 @@ updateNavAndFlagUi();
 }
 function openOverlay() {
 injectStyles();
+if (state.open && document.getElementById(OVERLAY_ID)) return; // never reset a running exam
+state.returnFocus = document.activeElement;
 state.open = true;
 state.screen = "lobby";
+state.renderedView = state.renderedScreen = "";
+document.addEventListener("keydown", onOverlayKey, true);
+window.addEventListener("beforeunload", onBeforeUnload);
 document.documentElement.style.overflow = "hidden";
 var testsLoad = ensureTestsLoaded();
 renderOverlay();
@@ -1938,25 +2248,21 @@ if (state.open && state.screen === "lobby") renderOverlay();
 });
 }
 function closeOverlay() {
+flushDraft();
 stopTts();
 stopTimer();
+document.removeEventListener("keydown", onOverlayKey, true);
+window.removeEventListener("beforeunload", onBeforeUnload);
 state.open = false;
 var root = document.getElementById(OVERLAY_ID);
 if (root) root.remove();
 document.documentElement.style.overflow = "";
+var back = state.returnFocus;
+if (!back || back === document.body || !back.isConnected) back = document.querySelector("#cdMockPracticeBtn button");
+if (back && back.focus) back.focus();
 }
 function injectLaunchButtons() {
 injectStyles();
-var chips = document.querySelector(".top .chips");
-if (chips && !document.getElementById("cdMockHeaderBtn")) {
-var chipBtn = document.createElement("button");
-chipBtn.id = "cdMockHeaderBtn";
-chipBtn.type = "button";
-chipBtn.className = "cd-launch-chip";
-chipBtn.innerHTML = "&#128187; CD Mock Exam";
-chipBtn.addEventListener("click", openOverlay);
-chips.appendChild(chipBtn);
-}
 var practiceEl = document.getElementById("practice") ||
 (location.hash && location.hash.indexOf("practice") !== -1 ? document.getElementById("view") : null);
 if (practiceEl && !document.getElementById("cdMockPracticeBtn")) {
@@ -1965,10 +2271,10 @@ banner.id = "cdMockPracticeBtn";
 banner.className = "cd-launch-practice";
 banner.innerHTML =
 '<div>' +
-"<h3>Computer-Delivered (CD) IELTS Full Mock Exam</h3>" +
-"<p>Simulate timed Listening (30m+2m), split-screen Reading (60m) with highlighter, and Writing (60m) with official 0.5 Overall Band scoring.</p>" +
+"<h3>Full mock exam</h3>" +
+"<p>Do Listening, Reading and Writing on screen, like the computer test, in " + formatDuration(modeDuration("full")) + " in total.</p>" +
 "</div>" +
-'<button type="button" class="cd-btn cd-btn-primary">Launch CD Mock Exam &rarr;</button>';
+'<button type="button" id="cdMockLaunchBtn" class="cd-btn cd-btn-primary">Start mock exam</button>';
 banner.querySelector("button").addEventListener("click", openOverlay);
 practiceEl.insertBefore(banner, practiceEl.firstChild);
 }

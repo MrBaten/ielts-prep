@@ -298,10 +298,17 @@ safeSetStorage(STORAGE_KEYS.MASTERED, state);
 function extractMistakeObject(item, fallbackId, sourceLabel) {
 if (!item || typeof item !== "object") return null;
 var rawSkill = item.skill || item.module || item.section || item.domain || "";
-var rawType = item.qtype || item.questionType || item.type || item.category || item.tag || item.topic || "";
+var rawType = item.qtype || item.qType || item.questionType || item.type || item.category || item.tag || item.topic || "";
+// The app's own mistake notes keep the type in "source", and the question and answer in "wrong" and "right".
+var own = item.wrong != null && item.right != null;
+if (own && !rawType && item.source && item.source !== "AI feedback") rawType = item.source;
 var skill = normalizeSkill(rawSkill, rawType);
 if (skill !== "reading" && skill !== "listening") return null;
-var qtype = normalizeQuestionType(rawType, skill);
+var qtype = rawType ? normalizeQuestionType(rawType, skill) : "Other";
+if (own) {
+var parts = String(item.wrong).split(" \u2192 I answered: ");
+item = { id: item.id, date: item.date, explanation: item.note || "", answer: item.right, question: parts[0], userAnswer: parts[1] || "" };
+}
 var question = item.question || item.prompt || item.q || item.text || item.stem || item.title || "";
 var context = item.context || item.passage || item.excerpt || item.transcript || item.snippet || "";
 var answer = item.answer || item.correctAnswer || item.correct || item.solution || item.key || "";
@@ -478,6 +485,7 @@ Object.assign({ skill: skill, qtype: qtype }, q),
 });
 });
 allMistakes.forEach(function (m) {
+if (m.qtype === "Other") return;
 var b = ensureBucket(m.skill, m.qtype);
 b.loggedMistakes += 1;
 if (b.mistakes < b.loggedMistakes) {
@@ -574,13 +582,13 @@ if (!m || typeof m !== "object") return;
 var b = Number(m.overall != null ? m.overall : (m.band != null ? m.band : m.score));
 if (!isNaN(b) && b >= 1 && b <= 9) bands.push(b);
 });
-if (!bands.length) return 6.0;
+if (!bands.length) return null;
 var recent = bands.slice(-3);
 var avg = recent.reduce(function (a, c) { return a + c; }, 0) / recent.length;
 return Math.round(avg * 2) / 2;
 }
 function loadStudyPlan(data) {
-var settings = (data && data.settings) || {};
+var settings = window.IELTSApp ? window.IELTSApp.settings() : ((data && data.settings) || {});
 var saved = safeGetStorage(STORAGE_KEYS.STUDY_PLAN, null);
 var today = getTodayMidnight();
 var todayKey = formatDateKey(today);
@@ -592,19 +600,23 @@ if (isNaN(appCurrentBand) || appCurrentBand < 3 || appCurrentBand > 9) {
 appCurrentBand = estimateCurrentBandFromMocks(data.mocksList, data.cdMocks);
 }
 var defaultExamDate = formatDateKey(addDays(today, 45));
-var hasConfiguredExamDate = Boolean((saved && saved.examDate) || appExamDate);
+var hasConfiguredExamDate = Boolean(appExamDate);
 var plan = {
-examDate: (saved && saved.examDate) || appExamDate || defaultExamDate,
+examDate: appExamDate || defaultExamDate, // the app settings are the only source of the exam date
 hasConfiguredExamDate: hasConfiguredExamDate,
-targetBand: (saved && typeof saved.targetBand === "number") ? saved.targetBand : appTargetBand,
-currentBand: (saved && typeof saved.currentBand === "number") ? saved.currentBand : appCurrentBand,
-dailyMins: (saved && typeof saved.dailyMins === "number") ? clamp(saved.dailyMins, 20, 360) : 90,
+targetBand: appTargetBand,
+currentBandSet: Boolean(saved && (saved.currentBandSet || (saved.currentBandSet == null && typeof saved.currentBand === "number" && saved.currentBand !== 6))),
+currentBand: appCurrentBand,
+dailyMinsSet: Boolean(saved && (saved.dailyMinsSet || (saved.dailyMinsSet == null && typeof saved.dailyMins === "number" && saved.dailyMins !== 90))),
+dailyMins: { tired: 30, normal: 90, good: 150 }[settings.dayType] || 90,
 studyDaysPerWeek: (saved && typeof saved.studyDaysPerWeek === "number") ? clamp(saved.studyDaysPerWeek, 1, 7) : 6,
 completedLog: (saved && saved.completedLog && typeof saved.completedLog === "object") ? saved.completedLog : {},
 planStartDate: (saved && saved.planStartDate) || todayKey,
 rebalanceResetAt: (saved && saved.rebalanceResetAt) || null
 };
-if (!saved) {
+if (plan.currentBandSet) plan.currentBand = saved.currentBand;
+if (plan.dailyMinsSet) plan.dailyMins = clamp(saved.dailyMins, 20, 360);
+if (!saved && !(window.IELTSApp && window.IELTSApp.isWelcome())) {
 safeSetStorage(STORAGE_KEYS.STUDY_PLAN, plan);
 }
 return plan;
@@ -614,15 +626,15 @@ safeSetStorage(STORAGE_KEYS.STUDY_PLAN, plan);
 }
 function getExamPhase(daysLeft) {
 if (daysLeft > 60) {
-return { name: "Foundation", tone: "accent", desc: "Build core vocabulary, grammar range, and untimed accuracy." };
+return { name: "Foundation", label: "Building basics", tone: "accent", desc: "Build core vocabulary, grammar range, and untimed accuracy." };
 }
 if (daysLeft >= 30) {
-return { name: "Skill Building", tone: "good", desc: "Target weak question types and build section-level pacing." };
+return { name: "Skill Building", label: "Building skills", tone: "good", desc: "Target weak question types and build section-level pacing." };
 }
 if (daysLeft >= 14) {
-return { name: "Exam Sprint", tone: "warn", desc: "High-frequency timed drills, full CD mocks, and mistake elimination." };
+return { name: "Exam Sprint", label: "Exam practice", tone: "warn", desc: "High-frequency timed drills, full CD mocks, and mistake elimination." };
 }
-return { name: "Final Taper", tone: "bad", desc: "Sharpen weak spots, review mistake bank, and avoid burnout." };
+return { name: "Final Taper", label: "Final review", tone: "bad", desc: "Sharpen weak spots, review mistake bank, and avoid burnout." };
 }
 function computeRebalance(plan, data) {
 var today = getTodayMidnight();
@@ -712,31 +724,31 @@ var speakMins = Math.max(10, effectiveMins - vocabMins - drillMins - writeMins);
 var vocabCards = clamp(Math.round(vocabMins * 1.4), 10, 45);
 var drillQuestions = clamp(Math.round(drillMins * 0.65), 8, 30);
 var weakTitle = weakest
-? "Target Weak Spot: " + weakest.qtype + " (" + (weakest.skill === "reading" ? "Reading" : "Listening") + ")"
-: "Reading & Listening Mixed Drill";
+? "Weakest type: " + weakest.qtype + " (" + (weakest.skill === "reading" ? "Reading" : "Listening") + ")"
+: "Reading or Listening exercise";
 var weakMeta = weakest
-? drillQuestions + " Qs · Currently " + weakest.accuracy + "% (" + drillMins + " min)"
-: drillQuestions + " Qs · Build baseline analytics (" + drillMins + " min)";
+? "About " + drillQuestions + " questions, " + drillMins + " min. You get " + weakest.accuracy + "% right now"
+: "About " + drillQuestions + " questions, " + drillMins + " min";
 var writeTitle = phase.name === "Final Taper"
-? "Writing Review & Error Checklist"
-: (bandGap >= 1.0 ? "Timed Essay + Band 8 Structure Drill" : "Writing Task 1 / Task 2 Practice");
+? "Review your essays and mistakes"
+: (bandGap >= 1.0 ? "Write one timed essay" : "Writing Task 1 or Task 2");
 var speakTitle = phase.name === "Exam Sprint" || phase.name === "Final Taper"
-? "Timed Speaking Parts 1–3 Mock"
-: "Speaking Cue Card + Fluency Drill";
+? "Full speaking practice, Parts 1 to 3"
+: "Speaking cue card";
 var todayDow = new Date().getDay();
 var mockScheduleMap = {
-Foundation: { freq: "1x / week (Sat/Sun)", dueDays: [0, 6] },
-"Skill Building": { freq: "1–2x / week (Wed & Sat)", dueDays: [3, 6] },
-"Exam Sprint": { freq: "2x / week (Wed & Sat)", dueDays: [3, 6] },
-"Final Taper": { freq: "1 light timed check (Sat)", dueDays: [6] }
+Foundation: { freq: "Once a week, Saturday or Sunday", dueDays: [0, 6] },
+"Skill Building": { freq: "Once or twice a week, Wednesday and Saturday", dueDays: [3, 6] },
+"Exam Sprint": { freq: "Twice a week, Wednesday and Saturday", dueDays: [3, 6] },
+"Final Taper": { freq: "Once, on Saturday", dueDays: [6] }
 };
 var mockSched = mockScheduleMap[phase.name] || mockScheduleMap["Skill Building"];
 var isMockDueToday = mockSched.dueDays.indexOf(todayDow) !== -1;
 var quotas = [
 {
 id: "vocab",
-title: "Vocab Flashcards (" + vocabCards + " cards)",
-meta: (phase.name === "Final Taper" ? "High-frequency review" : "Active recall + collocations") + " · " + vocabMins + " min",
+title: "Flashcards: " + vocabCards + " cards",
+meta: vocabMins + " min",
 mins: vocabMins,
 actionLabel: "Cards",
 actionType: "hash",
@@ -754,7 +766,7 @@ target: "#practice"
 {
 id: "write",
 title: writeTitle,
-meta: (phase.name === "Foundation" ? "Outline + paragraph cohesion" : "Strict timer + self-check") + " · " + writeMins + " min",
+meta: writeMins + " min",
 mins: writeMins,
 actionLabel: "Write",
 actionType: "hash",
@@ -763,7 +775,7 @@ target: "#write"
 {
 id: "speak",
 title: speakTitle,
-meta: "Record & check fluency/pronunciation · " + speakMins + " min",
+meta: "Record yourself, " + speakMins + " min",
 mins: speakMins,
 actionLabel: "Speak",
 actionType: "hash",
@@ -771,10 +783,10 @@ target: "#speak"
 },
 {
 id: "cdMock",
-title: isMockDueToday ? "Full CD Mock Exam (Due Today)" : "Weekly Full CD Mock Schedule",
-meta: mockSched.freq + (isMockDueToday ? " · Simulate real test conditions" : " · Optional timed section today"),
+title: isMockDueToday ? "Full mock exam (planned for today)" : "Full mock exam",
+meta: mockSched.freq + (isMockDueToday ? "" : ", optional today"),
 mins: isMockDueToday ? 45 : 0,
-actionLabel: "CD Mock",
+actionLabel: "Mock",
 actionType: "cdmock",
 target: "#cdMockHeaderBtn, #cdMockLaunchBtn"
 }
@@ -797,7 +809,7 @@ style.textContent = [
 ".ap-subtitle { margin: 2px 0 0; font-size: 0.84rem; color: var(--muted, #9aa4b2); }",
 ".ap-countdown-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }",
 ".ap-countdown-value { margin-top: 2px; font-size: 1.7rem; line-height: 1.1; font-weight: 800; color: var(--accent, #4f8cff); font-variant-numeric: tabular-nums; }",
-".ap-details { margin-top: 12px; border-top: 1px solid var(--line, rgba(0,0,0,0.12)); padding-top: 10px; }",
+".ap-details { margin: 0; }",
 ".ap-details > summary { cursor: pointer; color: var(--muted, #9aa4b2); font-size: 0.86rem; font-weight: 700; }",
 ".ap-details-body { display: grid; gap: 12px; margin-top: 12px; }",
 ".ap-plan-actions { justify-content: flex-end; }",
@@ -810,7 +822,9 @@ style.textContent = [
 ".ap-btn-primary:hover { opacity: 0.92; border-color: transparent; }",
 ".ap-btn-good { background: var(--good, #22c55e); color: #0b130e; border-color: transparent; }",
 ".ap-btn-warn { background: var(--warn, #f59e0b); color: #161105; border-color: transparent; }",
-".ap-btn-sm { padding: 5px 10px; font-size: 0.78rem; border-radius: 7px; }",
+".ap-btn { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }",
+".ap-btn-sm { min-height: 40px; padding: 8px 12px; font-size: 0.82rem; border-radius: 9px; }",
+".ap-pill { min-height: 40px; }",
 ".ap-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }",
 ".ap-pill { border: 1px solid var(--line, rgba(255,255,255,0.12)); background: var(--surface-2, #1f2430); color: var(--muted, #9aa4b2); padding: 5px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; cursor: pointer; }",
 ".ap-pill.ap-pill-active { background: var(--accent-soft, rgba(79,140,255,0.16)); color: var(--accent, #4f8cff); border-color: var(--accent, #4f8cff); }",
@@ -854,7 +868,7 @@ style.textContent = [
 ".ap-quota-item.ap-done { opacity: 0.68; }",
 ".ap-quota-item.ap-done .ap-quota-title { text-decoration: line-through; }",
 ".ap-quota-left { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; flex: 1; }",
-".ap-checkbox { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--accent, #4f8cff); cursor: pointer; flex-shrink: 0; }",
+".ap-checkbox { width: 22px; height: 22px; margin-top: 2px; accent-color: var(--accent, #4f8cff); cursor: pointer; flex-shrink: 0; }",
 ".ap-quota-title { font-size: 0.88rem; font-weight: 600; color: var(--ink, #e8ecf1); }",
 ".ap-quota-meta { font-size: 0.78rem; color: var(--muted, #9aa4b2); margin-top: 2px; }",
 ".ap-modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); z-index: 99999; display: flex; align-items: center; justify-content: center; padding: 16px; }",
@@ -895,18 +909,8 @@ uiState.observerPaused = false;
 }
 function navigateToModule(actionType, target) {
 if (actionType === "cdmock") {
-var launchBtn = document.querySelector(target || "#cdMockHeaderBtn, #cdMockLaunchBtn");
-if (launchBtn && typeof launchBtn.click === "function") {
-launchBtn.click();
-return;
-}
-window.location.hash = "#practice";
-setTimeout(function () {
-var delayedBtn = document.querySelector("#cdMockHeaderBtn, #cdMockLaunchBtn");
-if (delayedBtn && typeof delayedBtn.click === "function") {
-delayedBtn.click();
-}
-}, 120);
+if (window.CDMock && window.CDMock.open) window.CDMock.open();
+else window.location.hash = "#practice";
 return;
 }
 if (target) {
@@ -934,31 +938,29 @@ var retryStreak = data.masteredState.stats.retryStreak || 0;
 var headerHtml = [
 '<div class="ap-header">',
 '  <div>',
-'    <h3 class="ap-title">Weak Spots &amp; Question-Type Analytics</h3>',
-'    <p class="ap-subtitle">Sorted lowest accuracy first across Reading &amp; Listening drills and logged mistakes.</p>',
+'    <h3 class="ap-title">Your weak points</h3>',
+'    <p class="ap-subtitle">Question types you get wrong most often come first.</p>',
 '  </div>',
 '  <div class="ap-actions">',
-masteredCount > 0 ? '<span class="ap-badge ap-badge-good">&#10003; ' + masteredCount + ' Mastered</span>' : "",
+masteredCount > 0 ? '<span class="ap-badge ap-badge-good">&#10003; ' + masteredCount + ' learned</span>' : "",
 retryStreak > 0 ? '<span class="ap-badge ap-badge-accent">Streak: ' + retryStreak + '</span>' : "",
-'    <button type="button" class="ap-btn ap-btn-primary" data-ap-action="open-retry" ' + (activeCount === 0 ? "disabled" : "") + '>',
-'      Retry Mistakes Only (' + activeCount + ')',
-'    </button>',
+activeCount > 0 ? '<button type="button" class="ap-btn ap-btn-primary" data-ap-action="open-retry">Retry my mistakes (' + activeCount + ')</button>' : "",
 '  </div>',
 '</div>'
 ].join("");
 var pillsHtml = [
-'<div class="ap-pills" role="tablist" aria-label="Filter analytics by skill">',
-'  <button type="button" class="ap-pill' + (uiState.filter === "all" ? " ap-pill-active" : "") + '" data-ap-filter="all">All</button>',
-'  <button type="button" class="ap-pill' + (uiState.filter === "reading" ? " ap-pill-active" : "") + '" data-ap-filter="reading">Reading</button>',
-'  <button type="button" class="ap-pill' + (uiState.filter === "listening" ? " ap-pill-active" : "") + '" data-ap-filter="listening">Listening</button>',
+'<div class="ap-pills" role="group" aria-label="Show weak points for">',
+'  <button type="button" class="ap-pill' + (uiState.filter === "all" ? " ap-pill-active" : "") + '" aria-pressed="' + (uiState.filter === "all") + '" data-ap-filter="all">All</button>',
+'  <button type="button" class="ap-pill' + (uiState.filter === "reading" ? " ap-pill-active" : "") + '" aria-pressed="' + (uiState.filter === "reading") + '" data-ap-filter="reading">Reading</button>',
+'  <button type="button" class="ap-pill' + (uiState.filter === "listening" ? " ap-pill-active" : "") + '" aria-pressed="' + (uiState.filter === "listening") + '" data-ap-filter="listening">Listening</button>',
 '</div>'
 ].join("");
 var bodyHtml = "";
 if (filtered.length === 0) {
 bodyHtml = [
 '<div class="ap-empty">',
-'  <p>No ' + (uiState.filter === "all" ? "Reading or Listening" : uiState.filter) + ' drill or mistake data recorded yet.</p>',
-'  <button type="button" class="ap-btn ap-btn-sm" data-ap-nav="#practice">Start a Practice Drill &rarr;</button>',
+'  <p>No ' + (uiState.filter === "all" ? "Reading or Listening" : uiState.filter) + ' results yet. Do an exercise and your weak points will show here.</p>',
+'  <button type="button" class="ap-btn ap-btn-sm" data-ap-nav="#practice">Do an exercise</button>',
 '</div>'
 ].join("");
 } else {
@@ -987,9 +989,9 @@ return [
 }).join("");
 var weakest = filtered[0];
 var tip = getActionableTip(weakest.qtype, weakest.skill);
-var tipHtml = [
+var tipHtml = weakest.mistakes === 0 ? "" : [
 '<div class="ap-tip-box">',
-'  <div class="ap-tip-label">#1 Weakest Focus: ' + escapeHtml(weakest.qtype) + ' (' + weakest.accuracy + '%)</div>',
+'  <div class="ap-tip-label">Work on this first: ' + escapeHtml(weakest.qtype) + ' (' + weakest.accuracy + '%)</div>',
 '  <div>' + escapeHtml(tip) + '</div>',
 '</div>'
 ].join("");
@@ -1027,15 +1029,17 @@ card.className = "card ap-card ap-compact-banner";
 card.setAttribute("data-ap-widget", "practice-summary");
 var weakest = data.statsList.length > 0 ? data.statsList[0] : null;
 var activeCount = data.activeMistakes.length;
+if (weakest && !weakest.mistakes) weakest = null;
+if (!weakest && !activeCount) { if (existing) existing.remove(); return; }
 var leftHtml = weakest
-? '<div><strong>Weakest Spot: ' + escapeHtml(weakest.qtype) + '</strong> <span class="ap-badge ap-badge-' + getAccuracyTone(weakest.accuracy) + '">' + weakest.accuracy + '%</span><div class="ap-subtitle">' + activeCount + ' unmastered mistake' + (activeCount === 1 ? "" : "s") + ' ready for targeted retry.</div></div>'
-: '<div><strong>Mistake Bank &amp; Weak-Spot Analytics</strong><div class="ap-subtitle">Complete drills to automatically detect your lowest-accuracy question types.</div></div>';
+? '<div><strong>Weakest type: ' + escapeHtml(weakest.qtype) + '</strong> <span class="ap-badge ap-badge-' + getAccuracyTone(weakest.accuracy) + '">' + weakest.accuracy + '%</span><div class="ap-subtitle">' + activeCount + ' mistake' + (activeCount === 1 ? "" : "s") + ' to retry.</div></div>'
+: '<div><strong>' + activeCount + ' mistake' + (activeCount === 1 ? "" : "s") + ' to retry</strong></div>';
 var rightHtml = [
 '<div class="ap-actions">',
 activeCount > 0
-? '<button type="button" class="ap-btn ap-btn-primary ap-btn-sm" data-ap-action="open-retry">Retry Mistakes (' + activeCount + ')</button>'
+? '<button type="button" class="ap-btn ap-btn-primary ap-btn-sm" data-ap-action="open-retry">Retry mistakes (' + activeCount + ')</button>'
 : "",
-'  <a href="#progress" class="ap-btn ap-btn-sm">Full Analytics &rarr;</a>',
+'  <a href="#progress" class="ap-btn ap-btn-sm">See all</a>',
 '</div>'
 ].join("");
 card.innerHTML = leftHtml + rightHtml;
@@ -1080,7 +1084,7 @@ backdrop.id = WIDGET_IDS.RETRY_MODAL;
 backdrop.className = "ap-modal-backdrop";
 backdrop.setAttribute("role", "dialog");
 backdrop.setAttribute("aria-modal", "true");
-backdrop.setAttribute("aria-label", "Retry Mistakes Only Drill");
+backdrop.setAttribute("aria-label", "Retry my mistakes");
 backdrop.setAttribute("data-ap-widget", "retry-modal");
 var masteredState = getMasteredState();
 var totalMastered = Object.keys(masteredState.mastered).length;
@@ -1092,16 +1096,16 @@ var remaining = collectAnalyticsData().activeMistakes.length;
 html = [
 '<div class="ap-modal">',
 '  <div class="ap-modal-top">',
-'    <h3 class="ap-title">Mistake Retry Session Complete</h3>',
+'    <h3 class="ap-title">Finished</h3>',
 '    <button type="button" class="ap-modal-close" data-ap-modal="close" aria-label="Close">&times;</button>',
 '  </div>',
 '  <div class="ap-stats-grid">',
-'    <div class="ap-stat-tile"><div class="ap-stat-k">Mastered Now</div><div class="ap-stat-v ap-tone-good">' + uiState.modalSessionMastered + '</div></div>',
-'    <div class="ap-stat-tile"><div class="ap-stat-k">Retry Streak</div><div class="ap-stat-v">' + streak + '</div><div class="ap-stat-sub">Best: ' + bestStreak + '</div></div>',
-'    <div class="ap-stat-tile"><div class="ap-stat-k">Total Mastered</div><div class="ap-stat-v">' + totalMastered + '</div><div class="ap-stat-sub">Left in bank: ' + remaining + '</div></div>',
+'    <div class="ap-stat-tile"><div class="ap-stat-k">Learned now</div><div class="ap-stat-v ap-tone-good">' + uiState.modalSessionMastered + '</div></div>',
+'    <div class="ap-stat-tile"><div class="ap-stat-k">Right in a row</div><div class="ap-stat-v">' + streak + '</div><div class="ap-stat-sub">Best: ' + bestStreak + '</div></div>',
+'    <div class="ap-stat-tile"><div class="ap-stat-k">Learned in total</div><div class="ap-stat-v">' + totalMastered + '</div><div class="ap-stat-sub">Still to practise: ' + remaining + '</div></div>',
 '  </div>',
 '  <div class="ap-modal-footer">',
-totalMastered > 0 ? '<button type="button" class="ap-btn ap-btn-sm" data-ap-modal="reset-mastered">Reset Mastered List</button>' : '<span></span>',
+totalMastered > 0 ? '<button type="button" class="ap-btn ap-btn-sm" data-ap-modal="reset-mastered">Practise learned ones again</button>' : '<span></span>',
 '    <button type="button" class="ap-btn ap-btn-primary" data-ap-modal="close">Done</button>',
 '  </div>',
 '</div>'
@@ -1116,17 +1120,17 @@ var answerRevealHtml = "";
 if (uiState.modalRevealed) {
 var matchBadge = typedNorm && ansNorm
 ? (isExactMatch
-? '<span class="ap-badge ap-badge-good">Matches Answer</span>'
-: '<span class="ap-badge ap-badge-warn">Compare Carefully</span>')
+? '<span class="ap-badge ap-badge-good">Correct</span>'
+: '<span class="ap-badge ap-badge-warn">Not the same. Check it</span>')
 : "";
 var expl = item.explanation || getActionableTip(item.qtype, item.skill);
 answerRevealHtml = [
 '<div class="ap-modal-answer-box">',
 '  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">',
-'    <strong>Correct Answer: ' + escapeHtml(item.answer || "(Self-check against explanation)") + '</strong>',
+'    <strong>Correct answer: ' + escapeHtml(item.answer || "See the explanation below") + '</strong>',
 matchBadge,
 '  </div>',
-item.userAnswer ? '<div class="ap-subtitle" style="margin-bottom:6px;">Previous wrong answer: ' + escapeHtml(item.userAnswer) + '</div>' : "",
+item.userAnswer ? '<div class="ap-subtitle" style="margin-bottom:6px;">You answered: ' + escapeHtml(item.userAnswer) + '</div>' : "",
 '  <div style="font-size:0.86rem;line-height:1.45;">' + escapeHtml(expl) + '</div>',
 '</div>'
 ].join("");
@@ -1138,21 +1142,19 @@ html = [
 '      <span class="ap-badge ap-badge-accent">' + (uiState.modalIndex + 1) + ' / ' + uiState.modalQueue.length + '</span>',
 '      <span class="ap-badge">' + skillLabel + '</span>',
 '      <span class="ap-badge">' + escapeHtml(item.qtype) + '</span>',
-'      <span class="ap-badge ap-badge-good">&#10003; ' + totalMastered + '</span>',
-'      <span class="ap-badge ap-badge-warn">Streak ' + streak + '</span>',
 '    </div>',
 '    <button type="button" class="ap-modal-close" data-ap-modal="close" aria-label="Close">&times;</button>',
 '  </div>',
 item.context ? '<div class="ap-modal-context">' + escapeHtml(item.context) + '</div>' : "",
 '  <div class="ap-modal-question">' + escapeHtml(item.question) + '</div>',
 '  <div>',
-'    <input type="text" class="ap-input" id="ap-retry-input" placeholder="Type your answer (or leave blank to self-test)..." value="' + escapeHtml(uiState.modalUserInput) + '" ' + (uiState.modalRevealed ? "readonly" : "") + ' />',
+'    <input type="text" class="ap-input" id="ap-retry-input" placeholder="Type your answer" value="' + escapeHtml(uiState.modalUserInput) + '" ' + (uiState.modalRevealed ? "readonly" : "") + ' />',
 '  </div>',
 answerRevealHtml,
 '  <div class="ap-modal-footer">',
 !uiState.modalRevealed
-? '<span class="ap-subtitle">Press Enter or click Reveal to check.</span><button type="button" class="ap-btn ap-btn-primary" data-ap-modal="reveal">Reveal Answer</button>'
-: '<button type="button" class="ap-btn ap-btn-warn" data-ap-modal="tricky">Still tricky (Keep in bank)</button><button type="button" class="ap-btn ap-btn-good" data-ap-modal="mastered">Got it (Mastered)</button>',
+? '<span class="ap-subtitle">Say or type your answer, then check.</span><button type="button" class="ap-btn ap-btn-primary" data-ap-modal="reveal">Show answer</button>'
+: '<button type="button" class="ap-btn ap-btn-warn" data-ap-modal="tricky">Practise again later</button><button type="button" class="ap-btn ap-btn-good" data-ap-modal="mastered">I know it now</button>',
 '  </div>',
 '</div>'
 ].join("");
@@ -1248,7 +1250,8 @@ var todayKey = formatDateKey(today);
 var examDt = parseDateKey(plan.examDate) || addDays(today, 45);
 var daysLeft = daysBetween(today, examDt);
 var phase = getExamPhase(daysLeft);
-var bandGap = Math.max(0, Math.round((plan.targetBand - plan.currentBand) * 10) / 10);
+var bandKnown = typeof plan.currentBand === "number";
+var bandGap = bandKnown ? Math.max(0, Math.round((plan.targetBand - plan.currentBand) * 10) / 10) : 0;
 var rebalance = computeRebalance(plan, data);
 var streak = computeStudyStreak(plan);
 var adaptive = buildAdaptiveQuotas(plan, phase, bandGap, rebalance, data);
@@ -1267,27 +1270,16 @@ var progressPct = adaptive.quotas.length > 0 ? Math.round((completedCount / adap
 var countdownDisplay = daysLeft > 0
 ? daysLeft + " day" + (daysLeft === 1 ? "" : "s")
 : (daysLeft === 0 ? "Exam Day!" : "Passed");
-var headerHtml = [
-'<div class="ap-countdown-row">',
-'  <div>',
-'    <h3 class="ap-title">Exam countdown</h3>',
-'    <div class="ap-countdown-value">' + escapeHtml(countdownDisplay) + '</div>',
-'    <p class="ap-subtitle">' + escapeHtml(plan.examDate) + (plan.hasConfiguredExamDate ? "" : " · set your exam date") + '</p>',
-'  </div>',
-'  <button type="button" class="ap-btn ap-btn-sm" data-ap-plan="toggle-edit">' + (uiState.editingPlan ? "Cancel" : "Edit plan") + '</button>',
-'</div>'
-].join("");
+var headerHtml = '';
 var editFormHtml = "";
 if (uiState.editingPlan) {
 editFormHtml = [
 '<form class="ap-edit-form" id="ap-plan-form">',
-'  <label class="ap-field">Exam Date<input class="ap-input" type="date" name="examDate" value="' + escapeHtml(plan.examDate) + '" required /></label>',
-'  <label class="ap-field">Target Band<input class="ap-input" type="number" name="targetBand" step="0.5" min="4" max="9" value="' + escapeHtml(plan.targetBand) + '" required /></label>',
-'  <label class="ap-field">Current Band<input class="ap-input" type="number" name="currentBand" step="0.5" min="3" max="9" value="' + escapeHtml(plan.currentBand) + '" required /></label>',
-'  <label class="ap-field">Daily Mins<input class="ap-input" type="number" name="dailyMins" step="5" min="20" max="360" value="' + escapeHtml(plan.dailyMins) + '" required /></label>',
-'  <label class="ap-field">Study Days / Week<input class="ap-input" type="number" name="studyDaysPerWeek" step="1" min="1" max="7" value="' + escapeHtml(plan.studyDaysPerWeek) + '" required /></label>',
+'  <label class="ap-field">Your band now<input class="ap-input" type="number" name="currentBand" step="0.5" min="3" max="9" value="' + (bandKnown ? escapeHtml(plan.currentBand) : "") + '" placeholder="If you know it" /></label>',
+'  <label class="ap-field">Minutes a day<input class="ap-input" type="number" name="dailyMins" step="5" min="20" max="360" value="' + escapeHtml(plan.dailyMins) + '" required /></label>',
+'  <label class="ap-field">Study days a week<input class="ap-input" type="number" name="studyDaysPerWeek" step="1" min="1" max="7" value="' + escapeHtml(plan.studyDaysPerWeek) + '" required /></label>',
 '  <div class="ap-edit-actions">',
-'    <button type="submit" class="ap-btn ap-btn-primary ap-btn-sm">Save Plan</button>',
+'    <button type="submit" class="ap-btn ap-btn-primary ap-btn-sm">Save changes</button>',
 '  </div>',
 '</form>'
 ].join("");
@@ -1295,26 +1287,25 @@ editFormHtml = [
 var tilesHtml = [
 '<div class="ap-stats-grid">',
 '  <div class="ap-stat-tile">',
-'    <div class="ap-stat-k">Phase</div>',
-'    <div class="ap-stat-v"><span class="ap-badge ap-badge-' + phase.tone + '">' + escapeHtml(phase.name) + '</span></div>',
-'    <div class="ap-stat-sub">' + plan.studyDaysPerWeek + ' days/wk · ' + adaptive.effectiveMins + ' min/day</div>',
+'    <div class="ap-stat-k">Stage</div>',
+'    <div class="ap-stat-v"><span class="ap-badge ap-badge-' + phase.tone + '">' + escapeHtml(plan.hasConfiguredExamDate ? phase.label : "No exam date yet") + '</span></div>',
+'    <div class="ap-stat-sub">' + plan.studyDaysPerWeek + ' days a week, ' + adaptive.effectiveMins + ' min a day</div>',
 '  </div>',
 '  <div class="ap-stat-tile">',
-'    <div class="ap-stat-k">Band Gap</div>',
-'    <div class="ap-stat-v">+' + bandGap.toFixed(1) + '</div>',
-'    <div class="ap-stat-sub">' + plan.currentBand.toFixed(1) + ' &rarr; ' + plan.targetBand.toFixed(1) + '</div>',
+'    <div class="ap-stat-k">To improve</div>',
+'    <div class="ap-stat-v">' + (!bandKnown ? "Not known yet" : (bandGap > 0 ? "+" + bandGap.toFixed(1) : "At target")) + '</div>',
+'    <div class="ap-stat-sub">' + (bandKnown ? "from " + plan.currentBand.toFixed(1) + " to " + plan.targetBand.toFixed(1) : "Take a mock exam to find your band") + '</div>',
 '  </div>',
 '  <div class="ap-stat-tile">',
-'    <div class="ap-stat-k">Study Streak</div>',
-'    <div class="ap-stat-v">' + streak + ' day' + (streak === 1 ? "" : "s") + '</div>',
-'    <div class="ap-stat-sub">' + completedCount + '/' + adaptive.quotas.length + ' done today</div>',
+'    <div class="ap-stat-k">Done today</div>',
+'    <div class="ap-stat-v">' + completedCount + ' of ' + adaptive.quotas.length + '</div>',
 '  </div>',
 '</div>'
 ].join("");
 var progressHtml = [
 '<div class="ap-progress-wrap">',
 '  <div class="ap-progress-meta">',
-'    <span>Today\'s Adaptive Quota (' + completedCount + '/' + adaptive.quotas.length + ')</span>',
+'    <span>Done today: ' + completedCount + ' of ' + adaptive.quotas.length + '</span>',
 '    <span>' + completedMins + ' / ' + totalTaskMins + ' min (' + progressPct + '%)</span>',
 '  </div>',
 '  <div class="ap-track"><div class="ap-fill ap-fill-' + (progressPct >= 80 ? "good" : (progressPct >= 40 ? "warn" : "bad")) + '" style="width:' + progressPct + '%"></div></div>',
@@ -1331,25 +1322,18 @@ return [
 '      <div class="ap-quota-meta">' + escapeHtml(q.meta) + '</div>',
 '    </div>',
 '  </label>',
-'  <button type="button" class="ap-btn ap-btn-sm" data-ap-jump-type="' + escapeHtml(q.actionType) + '" data-ap-jump-target="' + escapeHtml(q.target) + '">' + escapeHtml(q.actionLabel) + ' &rarr;</button>',
+'  <button type="button" class="ap-btn ap-btn-sm" data-ap-jump-type="' + escapeHtml(q.actionType) + '" data-ap-jump-target="' + escapeHtml(q.target) + '">' + escapeHtml(q.actionLabel) + '</button>',
 '</div>'
 ].join("");
 }).join("");
 card.innerHTML = headerHtml +
-'<details class="ap-details"' + (uiState.planExpanded || uiState.editingPlan ? " open" : "") + '><summary>Adaptive plan · ' + escapeHtml(phase.name) + ' · ' + completedCount + '/' + adaptive.quotas.length + ' tasks</summary><div class="ap-details-body">' +
-(rebalance.extraMins > 0 ? '<p class="ap-badge ap-badge-warn" title="Adjusted for ' + rebalance.missedDays + ' missed study day(s) in the last 7 days">Rebalanced (+' + rebalance.extraMins + ' min to stay on track)</p>' : "") +
-editFormHtml + '<div class="ap-actions ap-plan-actions"><button type="button" class="ap-btn ap-btn-sm" data-ap-plan="rebalance-reset">Reset / Rebalance Week</button></div>' +
+'<details class="ap-details"' + (uiState.planExpanded || uiState.editingPlan ? " open" : "") + '><summary><b>More detailed plan</b><span>' + escapeHtml(plan.hasConfiguredExamDate ? phase.label : "Optional") + '</span></summary><p class="ap-subtitle">Extra targets worked out from your time, your exam date and your results. Use it if you want more than today’s list.</p><div class="ap-details-body">' +
+(rebalance.extraMins > 0 ? '<p class="ap-badge ap-badge-warn" title="Adjusted for ' + rebalance.missedDays + ' missed study day(s) in the last 7 days">You missed ' + rebalance.missedDays + ' day' + (rebalance.missedDays === 1 ? "" : "s") + ', so today has ' + rebalance.extraMins + ' extra minutes</p>' : "") +
+editFormHtml + '<div class="ap-actions ap-plan-actions"><button type="button" class="ap-btn ap-btn-sm" data-ap-plan="toggle-edit">' + (uiState.editingPlan ? "Cancel" : "Change times") + '</button><button type="button" class="ap-btn ap-btn-sm" data-ap-plan="rebalance-reset">Forget missed days</button></div>' +
 tilesHtml + progressHtml + '<div class="ap-quota-list">' + quotasHtml + '</div></div></details>';
 var planDetails = card.querySelector(".ap-details");
 if (planDetails) planDetails.addEventListener("toggle", function () { uiState.planExpanded = planDetails.open; });
-if (!existing) {
-var firstCard = container.querySelector(".card:not([data-ap-widget])");
-if (firstCard && firstCard.parentNode) {
-firstCard.insertAdjacentElement("afterend", card);
-} else {
-container.appendChild(card);
-}
-}
+if (!existing) container.appendChild(card);
 var toggleEditBtn = card.querySelector('[data-ap-plan="toggle-edit"]');
 if (toggleEditBtn) {
 toggleEditBtn.addEventListener("click", function () {
@@ -1374,11 +1358,10 @@ formEl.addEventListener("submit", function (ev) {
 ev.preventDefault();
 var fd = new FormData(formEl);
 var latest = loadStudyPlan(data);
-latest.examDate = String(fd.get("examDate") || latest.examDate);
-latest.hasConfiguredExamDate = true;
-latest.targetBand = clamp(parseFloat(fd.get("targetBand")) || latest.targetBand, 4, 9);
-latest.currentBand = clamp(parseFloat(fd.get("currentBand")) || latest.currentBand, 3, 9);
-latest.dailyMins = clamp(parseInt(fd.get("dailyMins"), 10) || latest.dailyMins, 20, 360);
+var typedBand = parseFloat(fd.get("currentBand"));
+if (!isNaN(typedBand) && typedBand !== latest.currentBand) { latest.currentBand = clamp(typedBand, 3, 9); latest.currentBandSet = true; }
+var typedMins = parseInt(fd.get("dailyMins"), 10);
+if (typedMins && typedMins !== latest.dailyMins) { latest.dailyMins = clamp(typedMins, 20, 360); latest.dailyMinsSet = true; }
 latest.studyDaysPerWeek = clamp(parseInt(fd.get("studyDaysPerWeek"), 10) || latest.studyDaysPerWeek, 1, 7);
 saveStudyPlan(latest);
 uiState.editingPlan = false;
@@ -1423,7 +1406,7 @@ if (practiceContainer) {
 renderPracticeSummary(practiceContainer, data);
 }
 var todayContainer = findRouteContainer("today");
-if (todayContainer) {
+if (todayContainer && !(window.IELTSApp && window.IELTSApp.isWelcome())) {
 renderStudyPlanCard(todayContainer, data);
 }
 });

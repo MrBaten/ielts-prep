@@ -130,10 +130,12 @@ function escHtml(str) {
 return String(str == null ? '' : str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 function roundIeltsBand(val) {
-const clamped = Math.max(4.0, Math.min(9.0, Number(val) || 5.0));
+const num = val == null || val === '' ? NaN : Number(val);
+const clamped = isFinite(num) ? Math.max(0, Math.min(9.0, num)) : 5.0;
 return Math.round(clamped * 2) / 2;
 }
 function formatBand(val) {
+if (val == null) return '–';
 const n = roundIeltsBand(val);
 return Number.isInteger(n) ? n.toFixed(1) : String(n);
 }
@@ -365,7 +367,13 @@ let gra = 5.0;
 if (complexPct >= 50 && complexMarkersFound.size >= 4) gra += 1.5; else if (complexPct >= 30 && complexMarkersFound.size >= 2) gra += 1.0; else if (complexPct >= 15) gra += 0.5;
 if (shortSent > 0 && medSent > 0 && longSent > 0) gra += 1.0; else if ((medSent > 0 && longSent > 0) || (shortSent > 0 && medSent > 0)) gra += 0.5;
 if (avgSentLen >= 14 && avgSentLen <= 24) gra += 0.5;
-const cap = wordCount < 40 ? 4.5 : wordCount < 100 ? 5.5 : 8.5;
+let cap = wordCount < 40 ? 4.5 : wordCount < 100 ? 5.5 : 8.5;
+const allWords = String(text || '').toLowerCase().match(/[a-z']+/g) || [];
+const variety = allWords.length ? new Set(allWords).size / allWords.length : 0;
+if (allWords.length <= 20) cap = Math.min(cap, 1);
+else if (allWords.length >= 50 && variety < 0.1) cap = Math.min(cap, 1);
+else if (allWords.length >= 50 && variety < 0.2) cap = Math.min(cap, 2.5);
+else if (allWords.length >= 50 && variety < 0.3) cap = Math.min(cap, 4);
 const bands = { TR: roundIeltsBand(Math.min(cap, tr)), CC: roundIeltsBand(Math.min(cap, cc)), LR: roundIeltsBand(Math.min(cap, lr)), GRA: roundIeltsBand(Math.min(cap, gra)) };
 bands.overall = roundIeltsBand((bands.TR + bands.CC + bands.LR + bands.GRA) / 4);
 return { taskNum, targetWords, wordCount, paraCount, singleBlockWarning, rawTTR: Math.round(rawTTR * 100), mattr: Math.round(mattr * 100), vocabHits, linkerHits, basicCounts, basicTotal, basicOverReliance, overused, sentCount, avgSentLen: Math.round(avgSentLen * 10) / 10, shortSent, medSent, longSent, complexPct, complexMarkersFound: Array.from(complexMarkersFound), bands };
@@ -431,6 +439,20 @@ return extractJsonPayload((data.choices && data.choices[0] && data.choices[0].me
 }
 throw lastOrErr || new Error('OpenRouter request failed.');
 }
+function updateAiSection(panel) {
+const hasKey = !!getAiConfig();
+const section = panel.querySelector('.ws-ai-section');
+if (section) section.classList.toggle('ws-no-key', !hasKey);
+}
+function aiErrorText(err) {
+const msg = String((err && err.message) || '');
+const code = (msg.match(/error (\d{3})/) || [])[1];
+if (code === '401' || code === '403') return 'Your API key was not accepted. Check it in Settings.';
+if (code === '402') return 'Your AI account has no credit left.';
+if (code === '429') return 'Too many requests. Wait a minute and try again.';
+if (!navigator.onLine || /failed to fetch|networkerror|load failed/i.test(msg)) return 'Check your internet connection and try again.';
+return 'Please try again. If it keeps failing, check your key in Settings.';
+}
 function renderWritingAnalysis(panel) {
 const outEl = panel.querySelector('#wsOfflineOut');
 const taskBadge = panel.querySelector('#wsTaskBadge');
@@ -439,8 +461,11 @@ const taskNum = detectWritingTask();
 const essay = getEssayText();
 if (taskBadge) taskBadge.textContent = `Task ${taskNum} · Target ${taskNum === 1 ? '150+' : '250+'} words`;
 const r = analyzeEssayOffline(essay, taskNum);
-if (r.wordCount === 0) {
-outEl.innerHTML = `<div class="ws-empty">Start typing or paste your Task ${taskNum} essay above to see live word count, paragraphing, Band 7+ academic vocabulary hits, cohesion checks, overused word alerts, and sentence complexity analysis — 100% offline.</div>`;
+const isEmpty = r.wordCount === 0;
+panel.classList.toggle('ws-is-empty', isEmpty);
+updateAiSection(panel);
+if (isEmpty) {
+outEl.innerHTML = `<p class="ws-empty">Write or paste your Task ${taskNum} essay above to check it.</p>`;
 return;
 }
 const wcPct = Math.min(100, Math.round((r.wordCount / r.targetWords) * 100));
@@ -450,12 +475,12 @@ const totalSents = Math.max(1, r.sentCount);
 const shortPct = Math.round((r.shortSent / totalSents) * 100);
 const medPct = Math.round((r.medSent / totalSents) * 100);
 const longPct = Math.max(0, 100 - shortPct - medPct);
-const vocabChips = r.vocabHits.length ? r.vocabHits.slice(0, 24).map((w) => `<span class="ws-vocab-chip">${escHtml(w)}</span>`).join('') : '<span class="ws-muted-note">No Band 7+ / Academic cards detected yet — try incorporating precise academic collocations.</span>';
-const linkerChips = r.linkerHits.length ? r.linkerHits.slice(0, 18).map((l) => `<span class="ws-linker-chip">${escHtml(l.phrase)} <em>×${l.count}</em></span>`).join('') : '<span class="ws-muted-note">No academic linkers detected yet (e.g., <em>however, furthermore, consequently, whereas</em>).</span>';
-const overusedHtml = r.overused.length ? r.overused.map((item) => `<div class="ws-overused-chip"><span class="ws-overused-word">${escHtml(item.word)} <strong>×${item.count}</strong></span>${item.synonyms.length ? `<span class="ws-overused-syns">Try: ${escHtml(item.synonyms.slice(0, 4).join(', '))}</span>` : '<span class="ws-overused-syns">Vary with a synonym or pronoun</span>'}</div>`).join('') : '<span class="ws-muted-note">No content words repeated 4+ times — nice lexical control!</span>';
-const basicWarnHtml = r.basicOverReliance ? `<div class="ws-warn-banner"><strong>Cohesion Tip:</strong> Heavy reliance on basic linkers (${Object.entries(r.basicCounts).map(([k, v]) => `"${k}" ×${v}`).join(', ')}). Upgrade some to <em>however, whereas, furthermore, consequently</em>.</div>` : '';
-const singleBlockHtml = r.singleBlockWarning ? `<div class="ws-warn-banner ws-warn-bad"><strong>Paragraphing Alert:</strong> Your essay is a single block of text (${r.wordCount} words). Split into 4–5 clear paragraphs (Intro, 2–3 Body paragraphs, Conclusion) to protect your Coherence &amp; Cohesion band.</div>` : '';
-outEl.innerHTML = `<div class="ws-band-strip"><div class="ws-band-overall"><span class="ws-band-label">Offline Estimate</span><strong class="ws-band-num">${formatBand(r.bands.overall)}</strong></div><div class="ws-band-pills"><div class="ws-band-pill"><span>${taskNum === 1 ? 'TA' : 'TR'}</span><strong>${formatBand(r.bands.TR)}</strong></div><div class="ws-band-pill"><span>CC</span><strong>${formatBand(r.bands.CC)}</strong></div><div class="ws-band-pill"><span>LR</span><strong>${formatBand(r.bands.LR)}</strong></div><div class="ws-band-pill"><span>GRA</span><strong>${formatBand(r.bands.GRA)}</strong></div></div><span class="ws-disclaimer">Offline heuristic estimate — use AI Deep Rubric below for official-style evaluation.</span></div>${singleBlockHtml}${basicWarnHtml}<div class="ws-metrics-grid"><div class="ws-metric-card"><div class="ws-metric-top"><span class="ws-metric-title">Word Count &amp; Paragraphing</span><span class="ws-pill ws-pill-${wcState}">${r.wordCount} / ${r.targetWords}+</span></div><div class="ws-progress-track"><div class="ws-progress-fill ws-fill-${wcState}" style="width:${wcPct}%"></div></div><div class="ws-metric-meta"><span>Paragraphs: <strong class="ws-txt-${paraState}">${r.paraCount}</strong> (ideal 4–5)</span><span>${r.wordCount >= r.targetWords ? 'Target met' : `${r.targetWords - r.wordCount} more needed`}</span></div></div><div class="ws-metric-card"><div class="ws-metric-top"><span class="ws-metric-title">Lexical Diversity (TTR)</span><span class="ws-pill ws-pill-${r.mattr >= 72 ? 'good' : r.mattr >= 62 ? 'warn' : 'bad'}">${r.mattr}% MATTR</span></div><div class="ws-metric-meta"><span>Raw TTR: <strong>${r.rawTTR}%</strong></span><span>Band 7+ Vocab Hits: <strong>${r.vocabHits.length}</strong></span></div></div><div class="ws-metric-card"><div class="ws-metric-top"><span class="ws-metric-title">Sentence Variety &amp; Complexity</span><span class="ws-pill ws-pill-${r.complexPct >= 40 ? 'good' : r.complexPct >= 20 ? 'warn' : 'bad'}">${r.complexPct}% Complex</span></div><div class="ws-sentence-bar" title="Short / Medium / Long sentence mix"><span class="ws-sb-short" style="width:${shortPct}%"></span><span class="ws-sb-med" style="width:${medPct}%"></span><span class="ws-sb-long" style="width:${longPct}%"></span></div><div class="ws-metric-meta"><span>Avg: <strong>${r.avgSentLen}</strong> w/sent (${r.sentCount} sents)</span><span>S:${r.shortSent} · M:${r.medSent} · L:${r.longSent}</span></div></div></div><div class="ws-detail-blocks"><div class="ws-detail-block"><div class="ws-detail-head"><span>Band 7+ &amp; Academic Vocab Hits (${r.vocabHits.length})</span></div><div class="ws-chips">${vocabChips}</div></div><div class="ws-detail-block"><div class="ws-detail-head"><span>Cohesion &amp; Linking Devices (${r.linkerHits.length} unique)</span></div><div class="ws-chips">${linkerChips}</div></div><div class="ws-detail-block"><div class="ws-detail-head"><span>Overused / Repetitive Words (4+ times)</span></div><div class="ws-overused-list">${overusedHtml}</div></div></div>`;
+const vocabChips = r.vocabHits.length ? r.vocabHits.slice(0, 24).map((w) => `<span class="ws-vocab-chip">${escHtml(w)}</span>`).join('') : '<span class="ws-muted-note">None found yet. Try a few more exact, formal words.</span>';
+const linkerChips = r.linkerHits.length ? r.linkerHits.slice(0, 18).map((l) => `<span class="ws-linker-chip">${escHtml(l.phrase)} <em>×${l.count}</em></span>`).join('') : '<span class="ws-muted-note">None found yet. Try words like <em>however, furthermore, whereas</em>.</span>';
+const overusedHtml = r.overused.length ? r.overused.map((item) => `<div class="ws-overused-chip"><span class="ws-overused-word">${escHtml(item.word)} <strong>×${item.count}</strong></span>${item.synonyms.length ? `<span class="ws-overused-syns">Try: ${escHtml(item.synonyms.slice(0, 4).join(', '))}</span>` : '<span class="ws-overused-syns">Use another word or a pronoun</span>'}</div>`).join('') : '<span class="ws-muted-note">No word is repeated 4 or more times. Good.</span>';
+const basicWarnHtml = r.basicOverReliance ? `<div class="ws-warn-banner"><strong>Linking words:</strong> You use many simple ones (${Object.entries(r.basicCounts).map(([k, v]) => `"${k}" ×${v}`).join(', ')}). Change some to <em>however, whereas, furthermore, consequently</em>.</div>` : '';
+const singleBlockHtml = r.singleBlockWarning ? `<div class="ws-warn-banner ws-warn-bad"><strong>Add paragraphs:</strong> Your ${r.wordCount} words are in one block. Use 4–5 paragraphs: introduction, 2–3 body paragraphs, conclusion. Leave an empty line between them.</div>` : '';
+outEl.innerHTML = `<div class="ws-band-strip"><div class="ws-band-overall"><span class="ws-band-label">Estimated band</span><strong class="ws-band-num">${formatBand(r.bands.overall)}</strong></div><div class="ws-band-pills"><div class="ws-band-pill"><span>${taskNum === 1 ? 'TA' : 'TR'}</span><strong>${formatBand(r.bands.TR)}</strong></div><div class="ws-band-pill"><span>CC</span><strong>${formatBand(r.bands.CC)}</strong></div><div class="ws-band-pill"><span>LR</span><strong>${formatBand(r.bands.LR)}</strong></div><div class="ws-band-pill"><span>GRA</span><strong>${formatBand(r.bands.GRA)}</strong></div></div><span class="ws-disclaimer">A rough guess from word and sentence patterns, not an IELTS score. TR/TA = task, CC = coherence and cohesion, LR = vocabulary, GRA = grammar.</span></div>${singleBlockHtml}${basicWarnHtml}<div class="ws-metrics-grid"><div class="ws-metric-card"><div class="ws-metric-top"><span class="ws-metric-title">Length and paragraphs</span><span class="ws-pill ws-pill-${wcState}">${r.wordCount} / ${r.targetWords}+</span></div><div class="ws-progress-track"><div class="ws-progress-fill ws-fill-${wcState}" style="width:${wcPct}%"></div></div><div class="ws-metric-meta"><span>Paragraphs: <strong class="ws-txt-${paraState}">${r.paraCount}</strong> (aim for 4–5)</span><span>${r.wordCount >= r.targetWords ? 'Long enough' : `${r.targetWords - r.wordCount} more words needed`}</span></div></div><div class="ws-metric-card"><div class="ws-metric-top"><span class="ws-metric-title">Word variety</span><span class="ws-pill ws-pill-${r.mattr >= 72 ? 'good' : r.mattr >= 62 ? 'warn' : 'bad'}">${r.mattr}%</span></div><div class="ws-metric-meta"><span>Different words: <strong>${r.rawTTR}%</strong></span><span>Academic words: <strong>${r.vocabHits.length}</strong></span></div></div><div class="ws-metric-card"><div class="ws-metric-top"><span class="ws-metric-title">Sentence variety</span><span class="ws-pill ws-pill-${r.complexPct >= 40 ? 'good' : r.complexPct >= 20 ? 'warn' : 'bad'}">${r.complexPct}% complex</span></div><div class="ws-sentence-bar" aria-hidden="true"><span class="ws-sb-short" style="width:${shortPct}%"></span><span class="ws-sb-med" style="width:${medPct}%"></span><span class="ws-sb-long" style="width:${longPct}%"></span></div><div class="ws-metric-meta"><span>Average: <strong>${r.avgSentLen}</strong> words (${r.sentCount} sentences)</span><span>Short ${r.shortSent} · Medium ${r.medSent} · Long ${r.longSent}</span></div></div></div><div class="ws-detail-blocks"><div class="ws-detail-block"><div class="ws-detail-head"><span>Academic words you used (${r.vocabHits.length})</span></div><div class="ws-chips">${vocabChips}</div></div><div class="ws-detail-block"><div class="ws-detail-head"><span>Linking words (${r.linkerHits.length} different)</span></div><div class="ws-chips">${linkerChips}</div></div><div class="ws-detail-block"><div class="ws-detail-head"><span>Words you repeat (4 or more times)</span></div><div class="ws-overused-list">${overusedHtml}</div></div></div>`;
 }
 function renderAiResult(container, data, taskNum) {
 const critLabels = { TR: taskNum === 1 ? 'Task Achievement (TA)' : 'Task Response (TR)', CC: 'Coherence & Cohesion (CC)', LR: 'Lexical Resource (LR)', GRA: 'Grammatical Range & Accuracy (GRA)' };
@@ -464,11 +489,11 @@ const c = data[code] || {};
 const band = c.band != null ? formatBand(c.band) : '—';
 const strengths = Array.isArray(c.strengths) ? c.strengths : (c.strengths ? [c.strengths] : []);
 const weaknesses = Array.isArray(c.weaknesses) ? c.weaknesses : (c.weaknesses ? [c.weaknesses] : []);
-return `<div class="ws-ai-crit"><div class="ws-ai-crit-head"><strong>${escHtml(critLabels[code])}</strong><span class="ws-ai-band-badge">Band ${escHtml(band)}</span></div>${strengths.length ? `<div class="ws-ai-list ws-ai-str"><span>Strengths</span><ul>${strengths.map((s) => `<li>${escHtml(s)}</li>`).join('')}</ul></div>` : ''}${weaknesses.length ? `<div class="ws-ai-list ws-ai-wk"><span>To Improve</span><ul>${weaknesses.map((w) => `<li>${escHtml(w)}</li>`).join('')}</ul></div>` : ''}</div>`;
+return `<div class="ws-ai-crit"><div class="ws-ai-crit-head"><strong>${escHtml(critLabels[code])}</strong><span class="ws-ai-band-badge">Band ${escHtml(band)}</span></div>${strengths.length ? `<div class="ws-ai-list ws-ai-str"><span>Strengths</span><ul>${strengths.map((s) => `<li>${escHtml(s)}</li>`).join('')}</ul></div>` : ''}${weaknesses.length ? `<div class="ws-ai-list ws-ai-wk"><span>To improve</span><ul>${weaknesses.map((w) => `<li>${escHtml(w)}</li>`).join('')}</ul></div>` : ''}</div>`;
 }).join('');
 const rewrites = Array.isArray(data.rewrites) ? data.rewrites : [];
-const rewritesHtml = rewrites.length ? rewrites.map((rw, idx) => `<div class="ws-rewrite-card"><div class="ws-rewrite-num">Upgrade #${idx + 1}</div><div class="ws-diff-orig"><span>Original</span><p>${escHtml(rw.original || '')}</p></div><div class="ws-diff-imp"><span>Band 8+ Rewrite</span><p>${escHtml(rw.improved || '')}</p></div>${rw.reason ? `<div class="ws-diff-reason"><strong>Why it scores higher:</strong> ${escHtml(rw.reason)}</div>` : ''}</div>`).join('') : '<div class="ws-muted-note">No sentence rewrites returned.</div>';
-container.innerHTML = `<div class="ws-ai-result"><div class="ws-ai-overall-bar"><div><span class="ws-band-label">AI Official 4-Criteria Assessment</span><div class="ws-muted-note">Task ${taskNum} · Evaluated against IELTS Band Descriptors</div></div><div class="ws-ai-overall-score">Band <strong>${formatBand(data.overall)}</strong></div></div><div class="ws-ai-grid">${critHtml}</div><div class="ws-rewrite-section"><div class="ws-detail-head"><span>Sentence-by-Sentence Band 8+ Rewrites</span></div><div class="ws-rewrite-list">${rewritesHtml}</div></div></div>`;
+const rewritesHtml = rewrites.length ? rewrites.map((rw, idx) => `<div class="ws-rewrite-card"><div class="ws-rewrite-num">Sentence ${idx + 1}</div><div class="ws-diff-orig"><span>Your sentence</span><p>${escHtml(rw.original || '')}</p></div><div class="ws-diff-imp"><span>Better version</span><p>${escHtml(rw.improved || '')}</p></div>${rw.reason ? `<div class="ws-diff-reason"><strong>Why it is better:</strong> ${escHtml(rw.reason)}</div>` : ''}</div>`).join('') : '<div class="ws-muted-note">No improved sentences were returned.</div>';
+container.innerHTML = `<div class="ws-ai-result"><div class="ws-ai-overall-bar"><div><span class="ws-band-label">AI estimated band</span><div class="ws-muted-note">Task ${taskNum} · Four marking criteria. An estimate, not an IELTS score.</div></div><div class="ws-ai-overall-score">Band <strong>${formatBand(data.overall)}</strong></div></div><div class="ws-ai-grid">${critHtml}</div><div class="ws-rewrite-section"><div class="ws-detail-head"><span>Better versions of your sentences</span></div><div class="ws-rewrite-list">${rewritesHtml}</div></div></div>`;
 }
 function injectWritingAnalyzer() {
 const writeSection = document.getElementById('write') || (activeHash() === 'write' ? document.getElementById('view') : null);
@@ -479,7 +504,8 @@ if (!anchor || !anchor.parentNode) return;
 const panel = document.createElement('section');
 panel.id = 'wsRubricPanel';
 panel.className = 'ws-panel';
-panel.innerHTML = `<div class="ws-header"><div><h3 class="ws-title">Writing Rubric Analyzer</h3><span id="wsTaskBadge" class="ws-task-badge">Task 2 · Target 250+ words</span></div><div class="ws-header-actions"><button type="button" class="ws-btn-secondary" id="wsAnalyzeBtn">Refresh Analysis</button></div></div><div id="wsOfflineOut"></div><div class="ws-ai-section"><div class="ws-ai-bar"><button type="button" class="ws-ai-btn" id="wsAiBtn">Deep Rubric Analysis (AI 4-Criteria + Band 8+ Rewrites)</button><span id="wsAiStatus" class="ws-ai-status"></span></div><div id="wsAiOut"></div></div>`;
+panel.setAttribute('aria-label', 'Check my writing');
+panel.innerHTML = `<div class="ws-header"><div><h3 class="ws-title">Check my writing</h3><span id="wsTaskBadge" class="ws-task-badge">Task 2 · Target 250+ words</span></div><button type="button" class="ws-btn-secondary" id="wsAnalyzeBtn">Check again</button></div><div id="wsOfflineOut"></div><div class="ws-ai-section"><p class="ws-ai-nokey">AI marking needs your own API key. <a href="#settings">Open Settings</a></p><div class="ws-ai-bar"><button type="button" class="ws-ai-btn" id="wsAiBtn">Get AI band estimate and better sentences</button><span id="wsAiStatus" class="ws-ai-status" role="status"></span></div><div id="wsAiOut" aria-live="polite"></div></div>`;
 anchor.parentNode.insertBefore(panel, anchor.nextSibling);
 const runLive = debounce(() => renderWritingAnalysis(panel), 220);
 const essayBox = document.getElementById('essayBox');
@@ -503,26 +529,26 @@ const essay = getEssayText().trim();
 const taskNum = detectWritingTask();
 const cfg = getAiConfig();
 if (!cfg) {
-aiOut.innerHTML = '<div class="ws-ai-callout"><strong>Bring Your Own AI Key (Optional):</strong> No API key is configured yet. Add your Anthropic or OpenRouter key in <a href="#progress">Progress → AI Settings</a> to unlock 4-criteria AI grading and Band 8+ sentence rewrites. The offline analyzer above continues to work 100% offline.</div>';
+updateAiSection(panel);
 return;
 }
 if (tokenizeWords(essay).length < 40) {
-aiOut.innerHTML = '<div class="ws-ai-callout">Please write at least <strong>40 words</strong> before running AI Deep Rubric Analysis.</div>';
+aiOut.innerHTML = '<div class="ws-ai-callout">Write at least <strong>40 words</strong> first, then try again.</div>';
 return;
 }
 aiBtn.disabled = true;
-aiStatus.textContent = `Analyzing with ${cfg.provider === 'anthropic' ? 'Anthropic Claude' : 'OpenRouter'}...`;
-aiOut.innerHTML = '<div class="ws-loading">Evaluating TR, CC, LR, GRA and crafting Band 8+ rewrites...</div>';
+aiStatus.textContent = `Sending your essay to ${cfg.provider === 'anthropic' ? 'Anthropic' : 'OpenRouter'}…`;
+aiOut.innerHTML = '<div class="ws-loading">Reading your essay. This can take a minute…</div>';
 try {
 const result = await requestAiRubric(essay, getWritingPromptText(), taskNum);
 renderAiResult(aiOut, result, taskNum);
-aiStatus.textContent = 'Completed';
+aiStatus.textContent = 'Done';
 const hist = readStorage(STORAGE_WRITING_HIST, []);
 hist.unshift({ date: new Date().toISOString(), task: taskNum, words: tokenizeWords(essay).length, overall: roundIeltsBand(result.overall), TR: result.TR && result.TR.band, CC: result.CC && result.CC.band, LR: result.LR && result.LR.band, GRA: result.GRA && result.GRA.band });
 writeStorage(STORAGE_WRITING_HIST, hist.slice(0, 10));
 } catch (err) {
 aiStatus.textContent = '';
-aiOut.innerHTML = `<div class="ws-ai-callout ws-callout-err"><strong>AI Analysis failed:</strong> ${escHtml(err.message || 'Network or API error')}. Check your key in <a href="#progress">Progress → AI Settings</a> or verify your connection.</div>`;
+aiOut.innerHTML = `<div class="ws-ai-callout ws-callout-err" role="alert"><strong>AI marking did not work.</strong> ${escHtml(aiErrorText(err))} <a href="#settings">Open Settings</a></div>`;
 } finally {
 aiBtn.disabled = false;
 }
@@ -589,15 +615,22 @@ const existing = document.getElementById('spExaminerOverlay');
 if (existing) existing.remove();
 const ov = document.createElement('div');
 ov.id = 'spExaminerOverlay'; ov.className = 'ex-overlay';
-ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'IELTS Speaking Examiner Simulator');
-ov.innerHTML = '<div class="ex-shell"><header class="ex-topbar"><div class="ex-brand"><span class="ex-badge">LIVE SIM</span><strong>IELTS Speaking Examiner</strong></div><div class="ex-stepper" id="exStepper"><span class="ex-step" data-step="p1">1. Part 1</span><span class="ex-step" data-step="p2">2. Part 2</span><span class="ex-step" data-step="p3">3. Part 3</span><span class="ex-step" data-step="scorecard">4. Scorecard</span></div><div class="ex-top-actions"><span class="ex-clock" id="exTotalClock">00:00</span><button type="button" class="ex-icon-btn" id="exTtsToggle" title="Toggle Examiner Voice">🔊 Voice On</button><button type="button" class="ex-close-btn" id="exExitBtn">Exit Exam</button></div></header><main class="ex-stage" id="exStage"></main></div>';
+ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-labelledby', 'exTitle');
+ov.innerHTML = '<div class="ex-shell"><header class="ex-topbar"><strong class="ex-brand" id="exTitle">Speaking practice test</strong><div class="ex-top-actions"><span class="ex-clock" id="exTotalClock">00:00</span><button type="button" class="ex-icon-btn" id="exTtsToggle" aria-pressed="true" aria-label="Read questions aloud">🔊 On</button><button type="button" class="ex-close-btn" id="exExitBtn">Leave test</button></div><div class="ex-stepper" id="exStepper"><span class="ex-step" data-step="p1">Part 1</span><span class="ex-step" data-step="p2">Part 2</span><span class="ex-step" data-step="p3">Part 3</span><span class="ex-step" data-step="scorecard">Result</span></div></header><main class="ex-stage" id="exStage"></main></div>';
 document.body.appendChild(ov); document.body.classList.add('ex-modal-open'); this.overlay = ov;
-ov.querySelector('#exExitBtn').addEventListener('click', () => this.close());
+ov.querySelector('#exExitBtn').addEventListener('click', () => this.requestClose());
 ov.querySelector('#exTtsToggle').addEventListener('click', (e) => {
 this.ttsEnabled = !this.ttsEnabled;
-e.currentTarget.textContent = this.ttsEnabled ? '🔊 Voice On' : '🔇 Voice Off';
+e.currentTarget.textContent = this.ttsEnabled ? '🔊 On' : '🔇 Off';
+e.currentTarget.setAttribute('aria-pressed', String(this.ttsEnabled));
 if (!this.ttsEnabled && 'speechSynthesis' in window) window.speechSynthesis.cancel();
 });
+this.onKeydown = (e) => this.handleKey(e);
+this.onHashChange = () => this.requestClose();
+this.onBeforeUnload = (e) => { if (this.hasUnsaved()) { e.preventDefault(); e.returnValue = ''; } };
+document.addEventListener('keydown', this.onKeydown);
+window.addEventListener('hashchange', this.onHashChange);
+window.addEventListener('beforeunload', this.onBeforeUnload);
 this.elapsedTimer = setInterval(() => {
 this.elapsedSec = Math.floor((Date.now() - this.sessionStartMs) / 1000);
 const clk = this.overlay && this.overlay.querySelector('#exTotalClock');
@@ -605,19 +638,83 @@ if (clk) clk.textContent = formatMMSS(this.elapsedSec);
 }, 1000);
 this.startPart1();
 }
+hasUnsaved() {
+if (this.phase !== 'scorecard') return true;
+return !this.sessionSaved || Object.values(this.recordings).some(Boolean);
+}
+requestClose() {
+if (this.closed) return;
+if (!this.hasUnsaved()) { this.close(); return; }
+if (this.confirmEl) return;
+const onResult = this.phase === 'scorecard';
+const hasAudio = Object.values(this.recordings).some(Boolean);
+const title = onResult ? 'Close this result?' : 'Leave the test?';
+const body = !onResult ? 'Your answers and recordings from this test will be lost.'
+: this.sessionSaved ? 'Your result is saved, but recordings are not. Download any you want to keep first.'
+: 'Your result is not saved yet.' + (hasAudio ? ' Your recordings will also be lost.' : '');
+const box = document.createElement('div');
+box.className = 'ex-confirm';
+box.innerHTML = `<div class="ex-confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="exConfirmTitle" aria-describedby="exConfirmText"><h3 id="exConfirmTitle">${title}</h3><p id="exConfirmText">${body}</p><button type="button" class="ex-btn-primary" id="exStayBtn">${onResult ? 'Go back' : 'Keep practising'}</button><button type="button" class="ex-close-btn" id="exLeaveBtn">${onResult ? 'Close anyway' : 'Leave and lose answers'}</button></div>`;
+this.beforeConfirm = document.activeElement;
+this.overlay.querySelector('.ex-shell').setAttribute('inert', '');
+this.overlay.appendChild(box);
+this.confirmEl = box;
+box.querySelector('#exStayBtn').addEventListener('click', () => this.dismissConfirm());
+box.querySelector('#exLeaveBtn').addEventListener('click', () => this.close());
+box.querySelector('#exStayBtn').focus();
+}
+dismissConfirm() {
+if (!this.confirmEl) return;
+this.confirmEl.remove(); this.confirmEl = null;
+this.overlay.querySelector('.ex-shell').removeAttribute('inert');
+const back = this.beforeConfirm && this.beforeConfirm.isConnected && this.overlay.contains(this.beforeConfirm) ? this.beforeConfirm : this.overlay.querySelector('#exExitBtn');
+back.focus();
+}
+handleKey(e) {
+if (!this.overlay) return;
+if (e.key === 'Escape') {
+e.preventDefault();
+if (this.confirmEl) this.dismissConfirm(); else this.requestClose();
+return;
+}
+if (e.key !== 'Tab') return;
+const root = this.confirmEl || this.overlay;
+const items = Array.from(root.querySelectorAll('button, a[href], input, textarea, summary, audio[controls]')).filter((el) => !el.disabled && el.getClientRects().length);
+if (!items.length) return;
+const first = items[0], last = items[items.length - 1];
+if (!root.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+focusStage() {
+const stage = this.overlay && this.overlay.querySelector('#exStage');
+if (!stage) return;
+stage.scrollTop = 0;
+const target = stage.querySelector('[data-focus]');
+if (target && !this.confirmEl) target.focus({ preventScroll: true });
+}
 close() {
+if (this.closed) return;
+this.closed = true;
+document.removeEventListener('keydown', this.onKeydown);
+window.removeEventListener('hashchange', this.onHashChange);
+window.removeEventListener('beforeunload', this.onBeforeUnload);
 this.stopTimers(); this.stopSpeech(); this.stopRecordingAndSR();
 if (this.elapsedTimer) clearInterval(this.elapsedTimer);
 if (this.mediaStream) { this.mediaStream.getTracks().forEach((t) => t.stop()); this.mediaStream = null; }
 if (this.overlay) { this.overlay.remove(); this.overlay = null; }
 document.body.classList.remove('ex-modal-open');
 refreshSpeakingCard();
+const startBtn = document.getElementById('wsStartExaminerBtn');
+if (startBtn) startBtn.focus();
 }
 stopTimers() {
 if (this.timerId) { clearInterval(this.timerId); this.timerId = null; }
 if (this.speakingTickId) { clearInterval(this.speakingTickId); this.speakingTickId = null; }
 }
 stopSpeech() {
+this.speechToken = (this.speechToken || 0) + 1;
+clearTimeout(this.speechWatchdog);
 if ('speechSynthesis' in window) { try { window.speechSynthesis.cancel(); } catch (_) {} }
 this.setWaveActive(false);
 }
@@ -627,18 +724,28 @@ const w = this.overlay.querySelector('.ex-wave');
 if (w) w.classList.toggle('active', !!active);
 }
 speak(text, onEnd) {
-if (!this.ttsEnabled || !('speechSynthesis' in window)) { if (typeof onEnd === 'function') onEnd(); return; }
+if (this.closed) return;
+const token = this.speechToken = (this.speechToken || 0) + 1;
+clearTimeout(this.speechWatchdog);
+let finished = false;
+const done = () => {
+if (finished || this.closed || token !== this.speechToken) return;
+finished = true; clearTimeout(this.speechWatchdog); this.setWaveActive(false);
+if (typeof onEnd === 'function') onEnd();
+};
+if (!this.ttsEnabled || !('speechSynthesis' in window)) { done(); return; }
 try {
 window.speechSynthesis.cancel();
 const u = new SpeechSynthesisUtterance(text);
 const voice = pickBestEnglishVoice();
 if (voice) u.voice = voice;
 u.lang = (voice && voice.lang) || 'en-GB'; u.rate = 0.96; u.pitch = 1.0;
-u.onstart = () => this.setWaveActive(true);
-u.onend = () => { this.setWaveActive(false); if (typeof onEnd === 'function') onEnd(); };
-u.onerror = () => { this.setWaveActive(false); if (typeof onEnd === 'function') onEnd(); };
+u.onstart = () => { if (token !== this.speechToken) return; this.setWaveActive(true); clearTimeout(this.speechWatchdog); this.speechWatchdog = setTimeout(done, 4000 + text.length * 100); };
+u.onend = done;
+u.onerror = done;
+this.speechWatchdog = setTimeout(done, 4000);
 window.speechSynthesis.speak(u);
-} catch (_) { if (typeof onEnd === 'function') onEnd(); }
+} catch (_) { done(); }
 }
 updateStepper(activeKey) {
 if (!this.overlay) return;
@@ -651,9 +758,11 @@ el.classList.toggle('done', idx < activeIdx);
 });
 }
 async startRecordingFor(partKey) {
+if (this.closed) return;
 this.stopRecordingAndSR();
+const recToken = this.recToken;
 this.speakingTickId = setInterval(() => { if (this.isRecording || this.srActive) this.speakingSec[partKey] = (this.speakingSec[partKey] || 0) + 1; }, 1000);
-if (this.srSupported) {
+if (this.srSupported && !this.micDenied) {
 try {
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const rec = new SR();
@@ -674,29 +783,60 @@ this.recognition = rec; this.srActive = true; rec.start();
 } catch (_) { this.srActive = false; }
 }
 if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
-this.micDenied = true; this.updateRecStatusUI('Mic recording unavailable in this browser — continuing in practice mode.'); return;
+this.blockMic('This browser cannot record. You can still answer out loud and finish the test.'); return;
 }
 try {
-if (!this.mediaStream) this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+if (!this.mediaStream) {
+const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+if (this.closed || this.mediaStream) stream.getTracks().forEach((t) => t.stop());
+else this.mediaStream = stream;
+}
+if (this.closed || recToken !== this.recToken) return;
 const mimeTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', ''];
 const chosenMime = mimeTypes.find((m) => !m || (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m))) || '';
 this.chunks = [];
+const chunks = this.chunks;
 const mr = chosenMime ? new MediaRecorder(this.mediaStream, { mimeType: chosenMime }) : new MediaRecorder(this.mediaStream);
-mr.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) this.chunks.push(ev.data); };
+mr.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
 mr.onstop = () => {
-if (this.chunks.length) {
-const blob = new Blob(this.chunks, { type: chosenMime || 'audio/webm' });
+if (chunks.length && !this.closed) {
+const blob = new Blob(chunks, { type: chosenMime || 'audio/webm' });
 this.recordings[partKey] = { url: URL.createObjectURL(blob), blob, ext: (chosenMime || '').includes('mp4') ? 'm4a' : 'webm' };
+const list = this.phase === 'scorecard' && this.overlay && this.overlay.querySelector('.ex-audio-list');
+if (list) list.innerHTML = this.audioListHtml();
 }
-this.chunks = [];
 };
 this.recorder = mr; this.isRecording = true; mr.start();
-this.updateRecStatusUI('Recording your response...');
-} catch (_) {
-this.micDenied = true; this.isRecording = false; this.updateRecStatusUI('Microphone access denied — continuing without audio recording.');
+this.updateRecStatusUI('Recording your answer…');
+} catch (err) {
+if (this.closed || recToken !== this.recToken) return;
+this.isRecording = false;
+this.blockMic(err && err.name === 'NotFoundError'
+? 'No microphone found. Connect one, then start the test again. You can still answer out loud and finish.'
+: 'Microphone is blocked. To record, allow the microphone for this site in your browser settings, then start again. You can still answer out loud and finish.');
 }
+}
+blockMic(message) {
+this.micDenied = true; this.micMessage = message;
+this.srActive = false;
+if (this.recognition) { try { this.recognition.onend = null; this.recognition.stop(); } catch (_) {} this.recognition = null; }
+this.updateRecStatusUI(message);
+const live = this.overlay && this.overlay.querySelector('#exLiveTranscript');
+if (live) live.textContent = 'No live text without a microphone.';
+}
+recStatusText() {
+if (this.micDenied) return this.micMessage;
+return this.isRecording ? 'Recording your answer…' : 'Recording starts after the question is read.';
+}
+audioListHtml() {
+return [{ key: 'p1', label: 'Part 1: Questions about you' }, { key: 'p2', label: 'Part 2: Long talk' }, { key: 'p3', label: 'Part 3: Discussion' }].map((p) => {
+const rec = this.recordings[p.key], sec = this.speakingSec[p.key] || 0;
+if (!rec) return `<div class="ex-audio-item"><strong>${p.label}</strong><span class="ws-muted-note">No recording (${formatMMSS(sec)})</span></div>`;
+return `<div class="ex-audio-item"><div class="ex-audio-meta"><strong>${p.label}</strong><span>${formatMMSS(sec)}</span></div><audio controls aria-label="${p.label} recording" src="${rec.url}"></audio><a class="ex-btn-ghost" href="${rec.url}" download="ielts-speaking-${p.key}.${rec.ext}">⬇ Download</a></div>`;
+}).join('');
 }
 stopRecordingAndSR() {
+this.recToken = (this.recToken || 0) + 1;
 if (this.speakingTickId) { clearInterval(this.speakingTickId); this.speakingTickId = null; }
 this.srActive = false;
 if (this.recognition) { try { this.recognition.onend = null; this.recognition.stop(); } catch (_) {} this.recognition = null; }
@@ -712,17 +852,18 @@ const dot = this.overlay.querySelector('.ex-rec-dot'); if (dot) dot.classList.to
 updateLiveTranscriptUI(partKey) {
 if (!this.overlay) return;
 const el = this.overlay.querySelector('#exLiveTranscript'); if (!el) return;
-el.textContent = (this.transcripts[partKey] + (this.interimText ? ' ' + this.interimText : '')).trim() || 'Listening for speech...';
+el.textContent = (this.transcripts[partKey] + (this.interimText ? ' ' + this.interimText : '')).trim() || 'Listening…';
 }
 startPart1() { this.phase = 'p1'; this.p1Idx = 0; this.updateStepper('p1'); this.renderPart1Question(true); }
 renderPart1Question(isFirst) {
 const item = this.p1Questions[this.p1Idx];
 const stage = this.overlay.querySelector('#exStage');
-stage.innerHTML = `<div class="ex-part-wrap"><div class="ex-examiner-box"><div class="ex-avatar" aria-hidden="true">EX</div><div class="ex-examiner-meta"><strong>Examiner · Part 1 (Interview)</strong><span>Topic: ${escHtml(item.topic)} · Question ${this.p1Idx + 1} of ${this.p1Questions.length}</span></div><div class="ex-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div></div><div class="ex-question-card"><div class="ex-q-label">Examiner asks:</div><p class="ex-q-text">${escHtml(item.question)}</p><button type="button" class="ex-btn-ghost" id="exRepeatBtn">🔊 Repeat Question</button></div><div class="ex-rec-bar"><span class="ex-rec-dot ${this.isRecording ? 'recording' : ''}"></span><span id="exRecStatus">${this.isRecording ? 'Recording your response...' : 'Starting microphone...'}</span></div><div class="ex-transcript-box"><div class="ex-tr-label">Live Transcript ${this.srSupported ? '(Web Speech API)' : '(Unavailable in this browser)'}</div><div id="exLiveTranscript" class="ex-tr-text">${escHtml(this.transcripts.p1 || 'Speak naturally — your answer will appear here if supported.')}</div></div><div class="ex-controls"><button type="button" class="ex-btn-primary" id="exNextP1">${this.p1Idx < this.p1Questions.length - 1 ? 'Next Question →' : 'Proceed to Part 2 (Cue Card) →'}</button></div></div>`;
-const spokenText = isFirst ? `Good morning. My name is Dr. Bennett and I will be your IELTS Speaking examiner today. Let's start Part 1 with a few questions about ${item.topic}. ${item.question}` : item.question;
-this.speak(spokenText, () => { if (!this.isRecording && !this.micDenied) this.startRecordingFor('p1'); });
-if (!this.ttsEnabled && !this.isRecording && !this.micDenied) this.startRecordingFor('p1');
-stage.querySelector('#exRepeatBtn').addEventListener('click', () => this.speak(item.question));
+stage.innerHTML = `<div class="ex-part-wrap"><div class="ex-examiner-box"><div class="ex-avatar" aria-hidden="true">EX</div><div class="ex-examiner-meta"><strong tabindex="-1" data-focus>Part 1: Questions about you</strong><span>Topic: ${escHtml(item.topic)} · Question ${this.p1Idx + 1} of ${this.p1Questions.length}</span></div><div class="ex-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div></div><div class="ex-question-card"><div class="ex-q-label">Question</div><p class="ex-q-text">${escHtml(item.question)}</p><button type="button" class="ex-btn-ghost" id="exRepeatBtn">🔊 Repeat question</button></div><div class="ex-rec-bar"><span class="ex-rec-dot ${this.isRecording ? 'recording' : ''}" aria-hidden="true"></span><span id="exRecStatus" role="status">${escHtml(this.recStatusText())}</span></div><div class="ex-transcript-box"><div class="ex-tr-label">Live text (${this.srSupported ? 'uses your browser’s speech service, which may send audio online' : 'not available in this browser'})</div><div id="exLiveTranscript" class="ex-tr-text">${escHtml(this.transcripts.p1 || (this.micDenied ? 'No live text without a microphone.' : 'Your words appear here as you speak.'))}</div></div><div class="ex-controls"><button type="button" class="ex-btn-primary" id="exNextP1">${this.p1Idx < this.p1Questions.length - 1 ? 'Next question →' : 'Go to Part 2 →'}</button></div></div>`;
+const beginP1 = () => { if (!this.isRecording && !this.micDenied) this.startRecordingFor('p1'); };
+const spokenText = isFirst ? `Good morning. My name is Dr. Bennett and I will be your practice examiner today. Let's start Part 1 with a few questions about ${item.topic}. ${item.question}` : item.question;
+this.focusStage();
+this.speak(spokenText, beginP1);
+stage.querySelector('#exRepeatBtn').addEventListener('click', () => this.speak(item.question, beginP1));
 stage.querySelector('#exNextP1').addEventListener('click', () => {
 this.stopSpeech();
 if (this.p1Idx < this.p1Questions.length - 1) { this.p1Idx++; this.renderPart1Question(false); }
@@ -734,11 +875,13 @@ this.phase = 'p2_prep'; this.stopTimers(); this.updateStepper('p2');
 let prepLeft = 60;
 const card = this.p2Card;
 const stage = this.overlay.querySelector('#exStage');
-stage.innerHTML = `<div class="ex-part-wrap"><div class="ex-examiner-box"><div class="ex-avatar" aria-hidden="true">EX</div><div class="ex-examiner-meta"><strong>Examiner · Part 2 (Preparation — 1 Minute)</strong><span>Read the cue card and make brief notes below</span></div><div class="ex-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div></div><div class="ex-p2-grid"><div class="ex-cue-card"><div class="ex-q-label">Candidate Task Card</div><h4>${escHtml(card.prompt)}</h4>${card.bullets.length ? `<p class="ex-cue-sub">You should say:</p><ul>${card.bullets.map((b) => `<li>${escHtml(b)}</li>`).join('')}</ul>` : ''}</div><div class="ex-prep-panel"><div class="ex-timer-box"><span>Preparation Time Remaining</span><strong id="exPrepTimer" class="ex-big-timer">01:00</strong></div><label class="ex-notes-label" for="exScratchpad">Scratchpad Notes (stays visible while you speak):</label><textarea id="exScratchpad" class="ex-scratchpad" rows="6" placeholder="• Keywords, structure, Band 7+ vocabulary...">${escHtml(this.p2Notes)}</textarea></div></div><div class="ex-controls"><button type="button" class="ex-btn-primary" id="exSkipPrepBtn">Start Speaking Now →</button></div></div>`;
+stage.innerHTML = `<div class="ex-part-wrap"><div class="ex-examiner-box"><div class="ex-avatar" aria-hidden="true">EX</div><div class="ex-examiner-meta"><strong tabindex="-1" data-focus>Part 2: Get ready (1 minute)</strong><span>Read the topic card and write short notes</span></div><div class="ex-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div></div><div class="ex-p2-grid"><div class="ex-cue-card"><div class="ex-q-label">Topic card</div><h4>${escHtml(card.prompt)}</h4>${card.bullets.length ? `<p class="ex-cue-sub">You should say:</p><ul>${card.bullets.map((b) => `<li>${escHtml(b)}</li>`).join('')}</ul>` : ''}</div><div class="ex-prep-panel"><div class="ex-timer-box"><span>Time to prepare</span><strong id="exPrepTimer" class="ex-big-timer">01:00</strong></div><label class="ex-notes-label" for="exScratchpad">Your notes (you can see them while you speak):</label><textarea id="exScratchpad" class="ex-scratchpad" rows="6" placeholder="Key words and ideas">${escHtml(this.p2Notes)}</textarea></div></div><div class="ex-controls"><button type="button" class="ex-btn-primary" id="exSkipPrepBtn">Start speaking now →</button></div></div>`;
 const notesEl = stage.querySelector('#exScratchpad');
 notesEl.addEventListener('input', () => { this.p2Notes = notesEl.value; });
+this.focusStage();
 this.speak('Thank you. Now we move to Part 2. I am going to give you a topic and I would like you to talk about it for one to two minutes. You have one minute to prepare and make notes.');
 this.timerId = setInterval(() => {
+if (this.confirmEl) return;
 prepLeft--;
 const tEl = this.overlay && this.overlay.querySelector('#exPrepTimer');
 if (tEl) tEl.textContent = formatMMSS(prepLeft);
@@ -751,10 +894,11 @@ this.phase = 'p2_speak'; this.stopTimers();
 let speakLeft = 120;
 const card = this.p2Card;
 const stage = this.overlay.querySelector('#exStage');
-stage.innerHTML = `<div class="ex-part-wrap"><div class="ex-examiner-box"><div class="ex-avatar" aria-hidden="true">EX</div><div class="ex-examiner-meta"><strong>Examiner · Part 2 (Long Turn — 2 Minutes)</strong><span>Speak continuously for 1–2 minutes</span></div><div class="ex-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div></div><div class="ex-p2-grid"><div class="ex-cue-card"><div class="ex-q-label">Candidate Task Card</div><h4>${escHtml(card.prompt)}</h4>${card.bullets.length ? `<ul>${card.bullets.map((b) => `<li>${escHtml(b)}</li>`).join('')}</ul>` : ''}${this.p2Notes.trim() ? `<div class="ex-saved-notes"><strong>Your Notes:</strong><pre>${escHtml(this.p2Notes)}</pre></div>` : ''}</div><div class="ex-prep-panel"><div class="ex-timer-box ex-timer-live"><span>Long Turn Countdown</span><strong id="exSpeakTimer" class="ex-big-timer">02:00</strong></div><div class="ex-rec-bar"><span class="ex-rec-dot recording"></span><span id="exRecStatus">Starting microphone...</span></div><div class="ex-transcript-box"><div class="ex-tr-label">Live Transcript</div><div id="exLiveTranscript" class="ex-tr-text">${escHtml(this.transcripts.p2 || 'Listening...')}</div></div></div></div><div class="ex-controls"><button type="button" class="ex-btn-primary" id="exFinishP2Btn">Finish Part 2 → Part 3 Discussion</button></div></div>`;
+stage.innerHTML = `<div class="ex-part-wrap"><div class="ex-examiner-box"><div class="ex-avatar" aria-hidden="true">EX</div><div class="ex-examiner-meta"><strong tabindex="-1" data-focus>Part 2: Talk for up to 2 minutes</strong><span>Keep talking for 1–2 minutes</span></div><div class="ex-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div></div><div class="ex-p2-grid"><div class="ex-cue-card"><div class="ex-q-label">Topic card</div><h4>${escHtml(card.prompt)}</h4>${card.bullets.length ? `<ul>${card.bullets.map((b) => `<li>${escHtml(b)}</li>`).join('')}</ul>` : ''}${this.p2Notes.trim() ? `<div class="ex-saved-notes"><strong>Your notes:</strong><pre>${escHtml(this.p2Notes)}</pre></div>` : ''}</div><div class="ex-prep-panel"><div class="ex-timer-box ex-timer-live"><span>Time left</span><strong id="exSpeakTimer" class="ex-big-timer">02:00</strong></div><div class="ex-rec-bar"><span class="ex-rec-dot ${this.isRecording ? 'recording' : ''}" aria-hidden="true"></span><span id="exRecStatus" role="status">${escHtml(this.recStatusText())}</span></div><div class="ex-transcript-box"><div class="ex-tr-label">Live text (${this.srSupported ? 'uses your browser’s speech service, which may send audio online' : 'not available in this browser'})</div><div id="exLiveTranscript" class="ex-tr-text">${escHtml(this.transcripts.p2 || (this.micDenied ? 'No live text without a microphone.' : 'Your words appear here as you speak.'))}</div></div></div></div><div class="ex-controls"><button type="button" class="ex-btn-primary" id="exFinishP2Btn">I have finished → Part 3</button></div></div>`;
+this.focusStage();
 this.speak('Your preparation time is up. Please begin speaking now.', () => { this.startRecordingFor('p2'); });
-if (!this.ttsEnabled) this.startRecordingFor('p2');
 this.timerId = setInterval(() => {
+if (this.confirmEl) return;
 speakLeft--;
 const tEl = this.overlay && this.overlay.querySelector('#exSpeakTimer');
 if (tEl) tEl.textContent = formatMMSS(speakLeft);
@@ -769,16 +913,17 @@ startPart3() { this.phase = 'p3'; this.p3Idx = 0; this.updateStepper('p3'); this
 renderPart3Question(isFirst) {
 const q = this.p3Questions[this.p3Idx];
 const stage = this.overlay.querySelector('#exStage');
-stage.innerHTML = `<div class="ex-part-wrap"><div class="ex-examiner-box"><div class="ex-avatar" aria-hidden="true">EX</div><div class="ex-examiner-meta"><strong>Examiner · Part 3 (Two-Way Discussion)</strong><span>Linked to: ${escHtml(this.p2Card.title)} · Question ${this.p3Idx + 1} of ${this.p3Questions.length}</span></div><div class="ex-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div></div><div class="ex-question-card"><div class="ex-q-label">Abstract Follow-up Question:</div><p class="ex-q-text" id="exP3Text">${escHtml(q)}</p><div class="ex-q-actions"><button type="button" class="ex-btn-ghost" id="exRepeatP3">🔊 Repeat Question</button><button type="button" class="ex-btn-ghost" id="exProbeBtn">💬 Ask Probing Follow-up</button></div></div><div class="ex-rec-bar"><span class="ex-rec-dot ${this.isRecording ? 'recording' : ''}"></span><span id="exRecStatus">${this.isRecording ? 'Recording your response...' : 'Starting microphone...'}</span></div><div class="ex-transcript-box"><div class="ex-tr-label">Live Transcript</div><div id="exLiveTranscript" class="ex-tr-text">${escHtml(this.transcripts.p3 || 'Develop extended, analytical answers with examples and comparisons...')}</div></div><div class="ex-controls"><button type="button" class="ex-btn-primary" id="exNextP3">${this.p3Idx < this.p3Questions.length - 1 ? 'Next Question →' : 'Finish Exam & View Scorecard →'}</button></div></div>`;
+stage.innerHTML = `<div class="ex-part-wrap"><div class="ex-examiner-box"><div class="ex-avatar" aria-hidden="true">EX</div><div class="ex-examiner-meta"><strong tabindex="-1" data-focus>Part 3: Discussion</strong><span>About: ${escHtml(this.p2Card.title)} · Question ${this.p3Idx + 1} of ${this.p3Questions.length}</span></div><div class="ex-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div></div><div class="ex-question-card"><div class="ex-q-label">Question</div><p class="ex-q-text" id="exP3Text">${escHtml(q)}</p><div class="ex-q-actions"><button type="button" class="ex-btn-ghost" id="exRepeatP3">🔊 Repeat question</button><button type="button" class="ex-btn-ghost" id="exProbeBtn">💬 Ask me a follow-up</button></div></div><div class="ex-rec-bar"><span class="ex-rec-dot ${this.isRecording ? 'recording' : ''}" aria-hidden="true"></span><span id="exRecStatus" role="status">${escHtml(this.recStatusText())}</span></div><div class="ex-transcript-box"><div class="ex-tr-label">Live text (${this.srSupported ? 'uses your browser’s speech service, which may send audio online' : 'not available in this browser'})</div><div id="exLiveTranscript" class="ex-tr-text">${escHtml(this.transcripts.p3 || (this.micDenied ? 'No live text without a microphone.' : 'Give longer answers with reasons and examples.'))}</div></div><div class="ex-controls"><button type="button" class="ex-btn-primary" id="exNextP3">${this.p3Idx < this.p3Questions.length - 1 ? 'Next question →' : 'Finish and see result →'}</button></div></div>`;
 const spoken = isFirst ? `We have been talking about ${this.p2Card.title}. I would now like to ask you some more general questions related to this. ${q}` : q;
-this.speak(spoken, () => { if (!this.isRecording && !this.micDenied) this.startRecordingFor('p3'); });
-if (!this.ttsEnabled && !this.isRecording && !this.micDenied) this.startRecordingFor('p3');
-stage.querySelector('#exRepeatP3').addEventListener('click', () => { this.speak(stage.querySelector('#exP3Text').textContent); });
+const beginP3 = () => { if (!this.isRecording && !this.micDenied) this.startRecordingFor('p3'); };
+this.focusStage();
+this.speak(spoken, beginP3);
+stage.querySelector('#exRepeatP3').addEventListener('click', () => { this.speak(stage.querySelector('#exP3Text').textContent, beginP3); });
 stage.querySelector('#exProbeBtn').addEventListener('click', () => {
 const probe = EXTRA_P3_PROBES[this.p3ProbeIdx % EXTRA_P3_PROBES.length];
 this.p3ProbeIdx++;
 stage.querySelector('#exP3Text').textContent = probe;
-this.speak(probe);
+this.speak(probe, beginP3);
 });
 stage.querySelector('#exNextP3').addEventListener('click', () => {
 this.stopSpeech();
@@ -793,49 +938,49 @@ const combinedTranscript = [this.transcripts.p1, this.transcripts.p2, this.trans
 const totalWords = tokenizeWords(combinedTranscript).length;
 const wpm = totalWords > 0 && totalSpeakSec >= 5 ? Math.round((totalWords / totalSpeakSec) * 60) : null;
 const fillers = countFillers(combinedTranscript);
-const overallBand = roundIeltsBand((this.rubric.FC + this.rubric.LR + this.rubric.GRA + this.rubric.PR) / 4);
-const audioItems = [{ key: 'p1', label: 'Part 1 — Interview' }, { key: 'p2', label: 'Part 2 — Cue Card Long Turn' }, { key: 'p3', label: 'Part 3 — Two-Way Discussion' }].map((p) => {
-const rec = this.recordings[p.key], sec = this.speakingSec[p.key] || 0;
-if (!rec) return `<div class="ex-audio-item"><strong>${p.label}</strong><span class="ws-muted-note">No audio captured (${formatMMSS(sec)})</span></div>`;
-return `<div class="ex-audio-item"><div class="ex-audio-meta"><strong>${p.label}</strong><span>${formatMMSS(sec)}</span></div><audio controls src="${rec.url}"></audio><a class="ex-btn-ghost" href="${rec.url}" download="ielts-speaking-${p.key}.${rec.ext}">⬇ Download</a></div>`;
-}).join('');
-const fillerHtml = Object.keys(fillers.breakdown).length ? Object.entries(fillers.breakdown).sort((a, b) => b[1] - a[1]).map(([w, c]) => `<span class="ex-filler-chip">"${escHtml(w)}" ×${c}</span>`).join('') : '<span class="ws-muted-note">No filler words detected in transcript.</span>';
+this.rated = this.rated || {};
+const ratedBand = () => { const ks = Object.keys(this.rated); return ks.length ? roundIeltsBand(ks.reduce((a, k) => a + this.rubric[k], 0) / ks.length) : null; };
+const audioItems = this.audioListHtml();
+const fillerHtml = Object.keys(fillers.breakdown).length ? Object.entries(fillers.breakdown).sort((a, b) => b[1] - a[1]).map(([w, c]) => `<span class="ex-filler-chip">"${escHtml(w)}" ×${c}</span>`).join('') : '<span class="ws-muted-note">No filler words found.</span>';
 const rubricRows = [
-{ key: 'FC', label: 'Fluency & Coherence', desc: 'Speaks at length without noticeable effort, logical linking, minimal hesitation.' },
-{ key: 'LR', label: 'Lexical Resource', desc: 'Flexible topic-specific vocabulary, idiomatic expressions, effective paraphrasing.' },
-{ key: 'GRA', label: 'Grammatical Range & Accuracy', desc: 'Mix of simple and complex structures, accurate tenses & conditionals.' },
-{ key: 'PR', label: 'Pronunciation', desc: 'Clear articulation, natural word stress, intonation, effortless to understand.' }
-].map((c) => `<div class="ex-rubric-row"><div class="ex-rubric-head"><div><strong>${c.label}</strong><p>${c.desc}</p></div><span class="ex-rubric-val" id="exVal_${c.key}">Band ${formatBand(this.rubric[c.key])}</span></div><input type="range" min="4" max="9" step="0.5" value="${this.rubric[c.key]}" data-crit="${c.key}" class="ex-band-slider" /></div>`).join('');
+{ key: 'FC', label: 'Fluency & Coherence', desc: 'I kept talking, linked my ideas and did not stop often.' },
+{ key: 'LR', label: 'Lexical Resource (vocabulary)', desc: 'I used words that fit the topic and said things in different ways.' },
+{ key: 'GRA', label: 'Grammatical Range & Accuracy', desc: 'I used short and long sentences with correct grammar.' },
+{ key: 'PR', label: 'Pronunciation', desc: 'I spoke clearly, with natural stress, and was easy to understand.' }
+].map((c) => `<div class="ex-rubric-row"><div class="ex-rubric-head"><div><strong>${c.label}</strong><p>${c.desc}</p></div><span class="ex-rubric-val" id="exVal_${c.key}">Not rated</span></div><input type="range" min="4" max="9" step="0.5" value="${this.rubric[c.key]}" data-crit="${c.key}" class="ex-band-slider" aria-label="My band for ${c.label}" /></div>`).join('');
 const stage = this.overlay.querySelector('#exStage');
-stage.innerHTML = `<div class="ex-scorecard"><div class="ex-score-hero"><div><span class="ex-q-label">Post-Exam Scorecard</span><h3>Simulated Test Complete</h3><p class="ws-muted-note">Cue Card: ${escHtml(this.p2Card.title)}</p></div><div class="ex-overall-box"><span>Estimated Speaking Band</span><strong id="exOverallBand">${formatBand(overallBand)}</strong></div></div><div class="ex-stats-grid"><div class="ex-stat-card"><span>Total Speaking Time</span><strong>${formatMMSS(totalSpeakSec || this.elapsedSec)}</strong></div><div class="ex-stat-card"><span>Speaking Pace (WPM)</span><strong>${wpm != null ? `${wpm} WPM` : 'N/A'}</strong><small>${wpm != null ? (wpm >= 115 && wpm <= 165 ? 'Ideal IELTS pace' : wpm < 115 ? 'Slightly slow' : 'Slightly fast') : 'Transcript unavailable'}</small></div><div class="ex-stat-card"><span>Transcribed Words</span><strong>${totalWords || '—'}</strong></div><div class="ex-stat-card"><span>Filler Words</span><strong>${combinedTranscript ? fillers.total : '—'}</strong></div></div>${combinedTranscript ? `<div class="ex-panel-box"><h4>Filler Word Breakdown</h4><div class="ex-filler-chips">${fillerHtml}</div></div>` : ''}<div class="ex-panel-box"><h4>Recordings Replay &amp; Download</h4><div class="ex-audio-list">${audioItems}</div></div><div class="ex-panel-box"><h4>4-Criteria IELTS Speaking Self-Check Rubric</h4><div class="ex-rubric-grid">${rubricRows}</div></div>${combinedTranscript ? `<details class="ex-panel-box ex-transcript-details"><summary>View Full Session Transcript</summary><div class="ex-tr-part"><strong>Part 1:</strong> ${escHtml(this.transcripts.p1 || '—')}</div><div class="ex-tr-part"><strong>Part 2:</strong> ${escHtml(this.transcripts.p2 || '—')}</div><div class="ex-tr-part"><strong>Part 3:</strong> ${escHtml(this.transcripts.p3 || '—')}</div></details>` : ''}<div class="ex-controls"><button type="button" class="ex-btn-primary" id="exSaveBtn">Save Session to Progress</button><button type="button" class="ex-btn-ghost" id="exDoneBtn">Close Simulator</button></div></div>`;
+stage.innerHTML = `<div class="ex-scorecard"><div class="ex-score-hero"><div><span class="ex-q-label">Result</span><h3 tabindex="-1" data-focus>Practice test finished</h3><p class="ws-muted-note">The app does not mark your speaking. Rate yourself below.</p><p class="ws-muted-note">Topic: ${escHtml(this.p2Card.title)}</p></div><div class="ex-overall-box"><span>Band from your own ratings</span><strong id="exOverallBand">–</strong></div></div><div class="ex-stats-grid"><div class="ex-stat-card"><span>Speaking time</span><strong>${formatMMSS(totalSpeakSec || this.elapsedSec)}</strong></div><div class="ex-stat-card"><span>Words per minute</span><strong>${wpm != null ? `${wpm}` : 'N/A'}</strong><small>${wpm != null ? (wpm >= 115 && wpm <= 165 ? 'Comfortable speed' : wpm < 115 ? 'A little slow' : 'A little fast') : 'No live text'}</small></div><div class="ex-stat-card"><span>Words heard</span><strong>${totalWords || '—'}</strong></div><div class="ex-stat-card"><span>Filler words</span><strong>${combinedTranscript ? fillers.total : '—'}</strong></div></div>${combinedTranscript ? `<div class="ex-panel-box"><h4>Filler words you used</h4><div class="ex-filler-chips">${fillerHtml}</div></div>` : ''}<div class="ex-panel-box"><h4>Your recordings</h4><p class="ws-muted-note ex-audio-note">Recordings are not saved in the app. Download them before you close.</p><div class="ex-audio-list">${audioItems}</div></div><div class="ex-panel-box"><h4>Rate yourself (4 marking criteria)</h4><div class="ex-rubric-grid">${rubricRows}</div></div>${combinedTranscript ? `<details class="ex-panel-box ex-transcript-details"><summary>Show everything you said</summary><div class="ex-tr-part"><strong>Part 1:</strong> ${escHtml(this.transcripts.p1 || '—')}</div><div class="ex-tr-part"><strong>Part 2:</strong> ${escHtml(this.transcripts.p2 || '—')}</div><div class="ex-tr-part"><strong>Part 3:</strong> ${escHtml(this.transcripts.p3 || '—')}</div></details>` : ''}<div class="ex-controls"><button type="button" class="ex-btn-primary" id="exSaveBtn">Save my result</button><button type="button" class="ex-btn-ghost" id="exDoneBtn">Close</button></div></div>`;
 stage.querySelectorAll('.ex-band-slider').forEach((sl) => {
-sl.addEventListener('input', () => {
+const rate = () => {
 const k = sl.dataset.crit;
+this.rated[k] = true;
 this.rubric[k] = parseFloat(sl.value);
 stage.querySelector(`#exVal_${k}`).textContent = `Band ${formatBand(this.rubric[k])}`;
-stage.querySelector('#exOverallBand').textContent = formatBand(roundIeltsBand((this.rubric.FC + this.rubric.LR + this.rubric.GRA + this.rubric.PR) / 4));
-});
+stage.querySelector('#exOverallBand').textContent = formatBand(ratedBand());
+};
+['input', 'pointerup', 'keyup'].forEach((ev) => sl.addEventListener(ev, (e) => { if (ev !== 'keyup' || e.key !== 'Tab') rate(); }));
 });
 stage.querySelector('#exSaveBtn').addEventListener('click', (e) => {
 if (this.sessionSaved) return;
-const ov = roundIeltsBand((this.rubric.FC + this.rubric.LR + this.rubric.GRA + this.rubric.PR) / 4);
+const ov = ratedBand();
 const sessions = readStorage(STORAGE_SPEAKING, []);
 sessions.unshift({ id: 'sp_' + Date.now(), date: new Date().toISOString(), cueCard: this.p2Card.title, speakingSec: totalSpeakSec || this.elapsedSec, words: totalWords, wpm, fillers: fillers.total, rubric: Object.assign({}, this.rubric), overall: ov });
 writeStorage(STORAGE_SPEAKING, sessions.slice(0, 30));
 this.sessionSaved = true;
-e.currentTarget.textContent = '✓ Saved to Speaking History';
+e.currentTarget.textContent = '✓ Result saved';
 e.currentTarget.disabled = true;
 refreshSpeakingCard();
 });
-stage.querySelector('#exDoneBtn').addEventListener('click', () => this.close());
+stage.querySelector('#exDoneBtn').addEventListener('click', () => this.requestClose());
+this.focusStage();
 }
 }
 function buildSpeakingCardInner() {
 const sessions = readStorage(STORAGE_SPEAKING, []);
 const count = sessions.length;
 const best = count ? Math.max.apply(null, sessions.map((s) => Number(s.overall) || 0)) : null;
-const recentHtml = count ? `<div class="ex-history-list">${sessions.slice(0, 4).map((s) => `<div class="ex-history-row"><span>${escHtml(s.cueCard || 'Full Speaking Sim')}</span><span>${new Date(s.date).toLocaleDateString()} · ${formatMMSS(s.speakingSec || 0)}${s.wpm ? ` · ${s.wpm} WPM` : ''}</span><strong>Band ${formatBand(s.overall)}</strong></div>`).join('')}</div>` : '';
-return `<div class="ex-launch-top"><div><span class="ex-badge">PART 1 → PART 2 → PART 3</span><h3>Full Simulated Examiner Mode</h3><p>Realistic 3-part IELTS Speaking exam with spoken examiner prompts, 1-min prep + 2-min long turn cue card, linked Part 3 abstract discussion, audio replay/download, live transcript pacing, and 4-criteria scorecard.</p></div><div class="ex-launch-actions"><button type="button" class="ex-btn-primary" id="wsStartExaminerBtn">Start Full Examiner Simulation</button>${count ? `<div class="ex-launch-stats">${count} session${count > 1 ? 's' : ''} · Best: <strong>Band ${formatBand(best)}</strong></div>` : ''}</div></div>${recentHtml}`;
+const recentHtml = count ? `<details class="ex-history"><summary>Past results (${count})${best ? `, best self-rating: band ${formatBand(best)}` : ''}</summary><div class="ex-history-list">${sessions.slice(0, 4).map((s) => `<div class="ex-history-row"><span>${escHtml(s.cueCard || 'Speaking practice test')}</span><span>${new Date(s.date).toLocaleDateString()} · ${formatMMSS(s.speakingSec || 0)}${s.wpm ? ` · ${s.wpm} words/min` : ''}</span><strong>${s.overall != null ? `Band ${formatBand(s.overall)}` : 'Not rated'}</strong></div>`).join('')}</div></details>` : '';
+return `<h3>Practise a full speaking test</h3><p>Three parts, about 10 minutes. Questions are read aloud and you can record your answers.</p><button type="button" class="ex-btn-primary" id="wsStartExaminerBtn">Start practice test</button>${recentHtml}`;
 }
 function refreshSpeakingCard() {
 const card = document.getElementById('wsExaminerCard');
