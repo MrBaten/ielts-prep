@@ -654,9 +654,16 @@
     if (V && V.has(text)) {
       stopSay();
       var mine = sayRun;
-      return V.speak(text, speechRate(rate) / 0.95).catch(function () { if (mine === sayRun) return sayDevice(text, rate); });
+      return V.speak(text, speechRate(rate) / 0.95).then(function (r) { heardFrom = "rec"; return r; }, function (e) { if (mine === sayRun) { recFailed(e); return sayDevice(text, rate); } });
     }
     return sayDevice(text, rate);
+  }
+  // Never switch to the phone's voice silently: say so, once per visit.
+  var heardFrom = "", toldFail = false;
+  function recFailed(e) {
+    heardFrom = "phone: " + ((e && (e.name !== "Error" && e.name || e.message)) || "unknown");
+    if (toldFail) return; toldFail = true;
+    toast(navigator.onLine ? "The natural voice didn’t load, so you hear your phone’s voice. Check your internet and tap again." : "You’re offline, so you hear your phone’s voice. Download the natural voices in Settings.");
   }
   function sayDevice(text, rate) {
     if (V) V.stop();
@@ -1889,7 +1896,7 @@
 
     h += '<section class="card"><h2>Voice</h2>' + (V && V.ready ? '<p class="note">Listening recordings, words and speaking questions use recorded natural voices. Example sentences and your own words use your phone’s voice.</p>' : "");
     h += '<label class="field">Speaking speed<select data-ch="set_rate">' + [[0.8, "Slow"], [0.9, "A little slow"], [0.95, "Clear (default)"], [1, "Normal"], [1.1, "Fast (test speed)"]].map(function (o) { return '<option value="' + o[0] + '"' + ((+st.voiceRate || 0.95) === o[0] ? " selected" : "") + '>' + o[1] + '</option>'; }).join("") + '</select></label>';
-    h += '<button class="btn ghost" data-act="testVoice">▶ Test the voice</button>';
+    h += '<button class="btn ghost" data-act="testVoice">▶ Test the voice</button><p class="note" id="voiceResult" role="status"></p>';
     if (V && V.ready && "caches" in window && !window.claude) {
       var sv = ui.savedAudio, row = function (k, name) {
         var s = sv && sv[k], full = s && s.have >= s.all;
@@ -1921,7 +1928,7 @@
     if (pr.backupText) h += '<textarea rows="4" readonly aria-label="Backup text">' + esc(pr.backupText) + '</textarea><p class="note">Copying was blocked here. Select the text above and copy it yourself.</p>';
     if (pr.restoring) h += '<p class="note" id="restoreProg">Restoring ' + esc(pr.restoring) + '…</p>';
     if (pr.restore) h += '<label class="btn ghost wide filebtn">Choose backup file (.json)<input type="file" accept=".json,application/json" data-ch="restoreFile" hidden></label><p class="note center">or paste the backup text</p><textarea rows="4" data-in="restoreText" placeholder="Paste a backup here" aria-label="Backup to restore">' + esc(pr.restoreText) + '</textarea><button class="btn" data-act="doRestore">Restore (adds to what you have)</button>';
-    h += '</section><section class="card"><h2>About</h2><p class="note">IELTS Prep Tracker is a free, independent study tool. It is not connected to or approved by the owners of IELTS. Every band score here is an estimate.</p><div class="row"><button class="btn ghost small" data-act="go" data-tab="help">How it works</button></div></section>';
+    h += '</section><section class="card"><h2>About</h2><p class="note">IELTS Prep Tracker is a free, independent study tool. It is not connected to or approved by the owners of IELTS. Every band score here is an estimate.</p><p class="note">Version 2027.01.01-3</p><div class="row"><button class="btn ghost small" data-act="go" data-tab="help">How it works</button></div></section>';
     return h;
   }
   function bandChart(m, st) {
@@ -2030,7 +2037,11 @@
       V.download(k, function (n, all) { ui.dl.n = n; ui.dl.all = all; var s = $("dlStatus"); if (s) s.textContent = "Saving " + n + " of " + all + "…"; })
         .then(function (r) { ui.dl = null; toast(r.bad ? r.bad + " recordings were not saved. Try again." : "Saved. They now play without internet."); loadSavedAudio(); }, function () { ui.dl = null; toast("The download stopped. Check your internet, then try again."); loadSavedAudio(); });
     },
-    testVoice: function () { say("Hello. This is how your listening practice will sound. The meeting has been moved to the fourteenth of March."); },
+    testVoice: function () {
+      var out = function (m) { var e = $("voiceResult"); if (e) e.textContent = m; };
+      heardFrom = ""; out("Playing…");
+      say("Hello. This is how your listening practice will sound. The meeting has been moved to the fourteenth of March.").then(function () { out(heardFrom === "rec" ? "You heard the natural voice. ✓" : "You heard your phone’s voice, not the recording (" + (heardFrom.replace("phone: ", "") || "no recording") + ")."); });
+    },
     sessSize: function (el) { setSettings({ session: +el.getAttribute("data-v") }); render(); },
     moreEx: function () { ui.cards.session.more = true; var sc = view.querySelector(".face.back"); var top = sc ? sc.scrollTop : 0; render(); var sc2 = view.querySelector(".face.back"); if (sc2) sc2.scrollTop = top; },
     exLevel: function (el) { var sc = view.querySelector(".face.back"), top = sc ? sc.scrollTop : 0; ui.noAnim = true; setSettings({ exLevel: el.getAttribute("data-v") }); render(); ui.noAnim = false; var sc2 = view.querySelector(".face.back"); if (sc2) sc2.scrollTop = top; },
@@ -2407,7 +2418,7 @@
       var rec = V && V.section(lines);
       if (rec) {
         stopSay(); var myPlay = sayRun;
-        V.playSection(rec, { rate: speechRate(1) / 0.95 }).then(function (ended) { if (myPlay === sayRun) done(ended); }, function () { if (myPlay === sayRun && p.playing) speakLines(); });
+        V.playSection(rec, { rate: speechRate(1) / 0.95 }).then(function (ended) { if (myPlay === sayRun) done(ended); }, function (e) { if (myPlay === sayRun && p.playing) { recFailed(e); speakLines(); } });
       } else speakLines();
       function speakLines() {
       if (TTS) {
@@ -2859,8 +2870,10 @@
   if ("serviceWorker" in navigator && !window.claude && (location.protocol === "https:" || location.hostname === "localhost")) {
     var hadCtrl = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register("sw.js").then(function (reg) { try { if (navigator.onLine) reg.update().catch(function () {}); } catch (e) {} }).catch(function () {});
+    var touched = false; ["pointerdown", "keydown"].forEach(function (n) { document.addEventListener(n, function () { touched = true; }, { once: true, capture: true }); });
     navigator.serviceWorker.addEventListener("controllerchange", function () {
       if (!hadCtrl) { hadCtrl = true; return; }
+      if (!touched) { location.reload(); return; }
       var bar = document.createElement("div"); bar.className = "updatebar"; bar.innerHTML = 'A new version is ready. <button class="btn small" type="button">Reload</button>';
       bar.querySelector("button").onclick = function () { location.reload(); };
       document.body.appendChild(bar);

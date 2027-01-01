@@ -820,6 +820,7 @@ if (token !== state.recToken || !state.ttsPlaying) return;
 state.recording = false;
 state.ttsPlaying = false;
 playDeviceVoice(true);
+announce("The recording did not load, so you hear your phone's voice.");
 });
 }
 function playDeviceVoice(restart) {

@@ -28,54 +28,41 @@
     return e ? { file: "l/" + e[0] + ".mp3", dur: e[1], marks: e[2] } : null;
   }
 
-  var el = null, run = 0, url = null, unlocked = false, settle = null;
-  var SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
-  function audio() { if (!el) { el = new Audio(); el.preload = "auto"; } return el; }
-  // Phones only allow sound that starts from a tap, so the one shared player is opened on the first tap.
-  function unlock() {
-    if (unlocked) return; unlocked = true;
-    try { var a = audio(); if (!a.src) { a.src = SILENT; var p = a.play(); if (p && p.catch) p.catch(function () {}); } } catch (e) {}
-  }
-  ["touchend", "click", "keydown"].forEach(function (n) { document.addEventListener(n, unlock, { capture: true, passive: true }); });
-
-  function load(f) {
-    return fetch(BASE + f).then(function (r) { if (!r.ok) throw new Error("audio " + r.status); return r.blob(); })
-      .then(function (b) { return b.type && /audio/.test(b.type) ? b : new Blob([b], { type: "audio/mpeg" }); });
-  }
-  function playBlob(b, me, rate, at, onTime) {
+  // Phones only allow sound that starts directly from a tap. So every play sets the address and calls play()
+  // at once, inside the tap, with no waiting for a download first. One shared player is used for everything.
+  var el = null, run = 0, settle = null, WAIT = 12000;
+  function audio() { if (!el) { el = new Audio(); el.preload = "auto"; el.setAttribute("playsinline", ""); } return el; }
+  function start(file, me, rate, onTime) {
     return new Promise(function (res, rej) {
-      if (me !== run) return res(false);
-      var a = audio(), begun = false; if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(b);
-      settle = function () { res(false); };
-      a.onended = function () { if (me === run) res(true); };
-      a.onerror = function () { if (me === run && a.src === url) rej(new Error("play")); };
-      a.ontimeupdate = function () { if (me === run && onTime) onTime(a.currentTime, a.duration || 0); };
-      a.onloadedmetadata = function () { if (me === run && at && !begun) { begun = true; try { a.currentTime = at; } catch (e) {} } };
-      a.src = url; a.defaultPlaybackRate = a.playbackRate = rate || 1;
+      var a = audio(), heard = false, over = false;
+      var timer = setTimeout(function () { if (!heard) fail(new Error("slow")); }, WAIT);
+      function end(ok) { if (over) return; over = true; clearTimeout(timer); res(ok); }
+      function fail(e) { if (over || me !== run) return; over = true; clearTimeout(timer); try { a.pause(); } catch (x) {} rej(e); }
+      settle = function () { end(false); };
+      a.onended = function () { if (me === run) end(true); };
+      a.onerror = function () { fail(new Error("load")); };
+      a.onplaying = function () { heard = true; };
+      a.ontimeupdate = function () { if (me !== run) return; if (a.currentTime > 0) heard = true; if (onTime) onTime(a.currentTime); };
+      a.src = BASE + file; a.defaultPlaybackRate = a.playbackRate = rate || 1;
       try { a.preservesPitch = a.webkitPreservesPitch = true; } catch (e) {}
-      var p = a.play(); if (p && p.catch) p.catch(function (e) { if (me === run && e.name !== "AbortError") rej(e); });
+      var p = a.play(); if (p && p.catch) p.catch(function (e) { if (!e || e.name !== "AbortError") fail(e || new Error("play")); });
     });
   }
-  function stop() { run++; if (el) { try { el.pause(); } catch (e) {} } var s = settle; settle = null; if (s) s(); }
+  function stop() { run++; var s = settle; settle = null; if (s) s(); if (el) { try { el.pause(); } catch (e) {} } }
   // resolves true when it played to the end, false when stopped; rejects when the recording can't be used
   function speak(text, rate) {
     var f = filesFor(text); if (!f) return Promise.reject(new Error("none"));
-    stop(); var me = ++run, blobs = f.map(load), i = 0;
-    blobs.forEach(function (p) { p.catch(function () {}); });
-    return Promise.all(blobs).then(function (bs) {
-      return (function next() {
-        if (me !== run) return false;
-        return playBlob(bs[i++], me, rate).then(function (ok) {
-          if (!ok) return false; if (i >= bs.length) return true;
-          return new Promise(function (r) { setTimeout(r, 260); }).then(next);
-        });
-      })();
-    });
+    stop(); var me = ++run, i = 0;
+    function next() {
+      if (me !== run) return Promise.resolve(false);
+      return start(f[i++], me, rate).then(function (ok) {
+        if (!ok || me !== run) return false; if (i >= f.length) return true;
+        return new Promise(function (r) { setTimeout(r, 220); }).then(next);
+      });
+    }
+    return next();
   }
-  function playSection(s, o) {
-    o = o || {}; stop(); var me = ++run;
-    return load(s.file).then(function (b) { return playBlob(b, me, o.rate, o.at, o.onTime); });
-  }
+  function playSection(s, o) { o = o || {}; stop(); return start(s.file, ++run, o.rate, o.onTime); }
 
   // ---- keep recordings on the phone ----
   function listFiles(kind) {
